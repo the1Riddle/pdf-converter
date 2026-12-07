@@ -46,9 +46,9 @@ pconv init --local --device cpu
 pconv scan.pdf book.epub
 ```
 
-Setup checks that `tesseract --list-langs` includes `eng`. Conversions use the saved device, work offline, and require neither a GPU nor PyTorch. The CPU engine emits text paragraphs in Tesseract's reading order. For multi-column scans, review the EPUB for page numbers or split words interrupting a paragraph. Figures, tables, and equations have no dedicated layout reconstruction in this mode.
+Setup checks that `tesseract --list-langs` includes `eng`. Conversions use the saved device, work offline, and require neither a GPU nor PyTorch. The CPU engine emits text paragraphs in Tesseract's reading order. For multi-column scans, review the EPUB for page numbers or split words interrupting a paragraph. When Poppler’s `pdftohtml` is available, CPU mode also preserves embedded raster illustrations on pages with a text layer and recognizes nearby numbered English figure captions and prominent bold headings. Full-page scans use OCR. Vector-only diagrams, original typography, tables, and equations can lose formatting.
 
-On Debian 13 with Tesseract 5.5.0 and an AMD EPYC 9V74, the CLI converted a one-page, two-sentence image-only English scan in 2.6 seconds including startup, with approximately 193 MiB peak process RSS. Both sentences appeared in order. The repository's two-column fixture produced readable prose with occasional OCR errors. The Chinese figure-caption fixture produced inaccurate English-mode text and no figure asset.
+On Debian 13 with Tesseract 5.5.0 and an AMD EPYC 9V74, the CLI converted a one-page, two-sentence image-only English scan in 2.6 seconds including startup, with approximately 193 MiB peak process RSS. Both sentences appeared in order. The repository's two-column fixture produced readable prose with occasional OCR errors. Chinese body text needs a matching OCR language model.
 
 ### Run pconv locally on an NVIDIA GPU
 

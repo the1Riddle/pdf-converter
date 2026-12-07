@@ -191,6 +191,7 @@ class PageExtractorNode:
         max_output_tokens: int | None,
         device_number: int | None,
         aborted: AbortedCheck,
+        native_layouts=(),
     ) -> Page:
         self._validate_ocr_size(ocr_size)
         from doc_page_extractor.extraction_context import AbortError, TokenLimitError
@@ -218,6 +219,7 @@ class PageExtractorNode:
                 stages=2 if includes_footnotes else 1,
                 context=context,
                 device_number=device_number,
+                native_layouts=native_layouts,
             )
             while True:
                 try:
@@ -254,11 +256,11 @@ class PageExtractorNode:
                 aborted=aborted,
             )
 
-    def _page_results(self, *, image, page_index, size, stages, context, device_number):
+    def _page_results(self, *, image, page_index, size, stages, context, device_number, native_layouts=()):
         """Own pass boundaries; upstream still performs each local recognition."""
         if isinstance(self._ocr, TesseractOCRConfig):
             from .tesseract import recognize_page
-            yield image, recognize_page(image, context)
+            yield image, recognize_page(image, context, native_layouts)
             return
         from doc_page_extractor.redacter import background_color, redact, clip_layouts_to_unmasked_area
         from doc_page_extractor.structure import build_structured_page

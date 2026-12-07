@@ -10,7 +10,7 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
-from .progress import conversion_spinner
+from .progress import annotation_warnings, conversion_spinner
 
 
 PROVIDERS = {
@@ -127,8 +127,9 @@ def convert(source, output):
     if not path.is_file():
         raise ValueError("Run pconv init first.")
     config = json.loads(path.read_text(encoding="utf-8"))
-    with conversion_spinner():
+    with annotation_warnings(), conversion_spinner():
         _convert_pdf(source, output, config, path)
+    print("Conversion successful.", file=sys.stderr)
     print(output.resolve())
 
 

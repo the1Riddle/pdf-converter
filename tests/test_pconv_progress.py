@@ -40,3 +40,17 @@ def test_spinner_skips_noninteractive_output(monkeypatch, stream, term):
     with conversion_spinner():
         pass
     assert stream.getvalue() == ""
+
+
+def test_repeated_link_warning_is_reported_once(capsys, caplog):
+    import logging
+    from pconv_cli.progress import annotation_warnings
+    logger = logging.getLogger("pdf_craft.pdf.poppler")
+    with annotation_warnings():
+        for _ in range(2):
+            logger.warning("Poppler %s: %s", "pdfinfo", "Syntax Warning: Bad annotation destination")
+        logger.warning("Poppler %s: %s", "pdfinfo", "Syntax Warning: Other diagnostic")
+        assert not capsys.readouterr().err
+    assert "Other diagnostic" in caplog.text
+    assert "Bad annotation destination" not in caplog.text
+    assert capsys.readouterr().err.count("invalid annotation destination") == 1

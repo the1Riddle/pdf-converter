@@ -1,6 +1,7 @@
 """One-line feedback for interactive PDF conversions."""
 from contextlib import contextmanager
 from itertools import cycle
+import logging
 import os
 import sys
 from threading import Event, Thread
@@ -41,3 +42,27 @@ def conversion_spinner():
         worker.join()
         stream.write("\r" + " " * width + "\r")
         stream.flush()
+
+
+@contextmanager
+def annotation_warnings():
+    """Report repeated pdfinfo link warnings once, after the spinner clears."""
+    logger = logging.getLogger("pdf_craft.pdf.poppler")
+    seen = Event()
+
+    def collect(record):
+        if record.msg == "Poppler %s: %s" and record.args and record.args[0] == "pdfinfo":
+            lines = record.args[1].splitlines()
+            if lines and all(line.strip() == "Syntax Warning: Bad annotation destination" for line in lines):
+                seen.set()
+                return False
+        return True
+
+    logger.addFilter(collect)
+    try:
+        yield
+    finally:
+        logger.removeFilter(collect)
+        if seen.is_set():
+            print("PDF warning: Poppler found an invalid annotation destination. "
+                  "An internal link may be broken.", file=sys.stderr)

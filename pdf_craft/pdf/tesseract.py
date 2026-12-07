@@ -1,13 +1,18 @@
 """English CPU OCR using Tesseract's word boxes in rendered page pixels."""
+from collections import Counter
 import csv
 from itertools import groupby
 from pathlib import Path
+import re
 import subprocess
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 from doc_page_extractor.structure import build_structured_page
 from doc_page_extractor.types import Layout, LayoutKind, OCRPageResult
 
 from ..metering import check_aborted
+from ..runtime import run_subprocess_sync
 
 
 def check_tesseract():
@@ -38,11 +43,75 @@ def paragraph_layouts(stream):
                      type="text", kind=LayoutKind.TEXT)
 
 
-def recognize_page(image, context):
+def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
+    """Locate embedded figures, captions and prominent headings in rendered coordinates."""
+    command = str(poppler_path / "pdftohtml") if poppler_path else "pdftohtml"
+    with TemporaryDirectory(prefix="pconv-figures-") as directory:
+        target = Path(directory) / "layout.xml"
+        try:
+            run_subprocess_sync(command, "-q", "-xml", "-f", str(page_index), "-l", str(page_index),
+                                str(pdf_path.resolve()), str(target), aborted=aborted)
+            page = ElementTree.parse(target).find("page")
+        except (OSError, RuntimeError, ElementTree.ParseError):
+            return []
+    if page is None or not any("".join(text.itertext()).strip() for text in page.findall("text")):
+        return []
+    width, height = size
+    pw, ph = int(page.attrib["width"]), int(page.attrib["height"])
+    if min(pw, ph) <= 0 or abs((pw / ph) / (width / height) - 1) > 0.01:
+        return []
+    def bounds(element):
+        x, y, w, h = (int(element.attrib[key]) for key in ("left", "top", "width", "height"))
+        return (max(0, round(x * width / pw)), max(0, round(y * height / ph)),
+                min(width, round((x + w) * width / pw)), min(height, round((y + h) * height / ph)))
+
+    figures = {}
+    for element in page.findall("image"):
+        box = bounds(element)
+        left, top, right, bottom = box
+        # Leave page-sized scans to OCR, including scans with an invisible text layer.
+        if min(right - left, bottom - top) >= 16 and (right - left) * (bottom - top) <= width * height * 0.8:
+            figures[box] = Layout(det=box, text=None, type="image", kind=LayoutKind.IMAGE)
+
+    layouts = list(figures.values())
+    text_elements = page.findall("text")
+    sizes = {font.get("id"): float(font.get("size")) for font in page.findall("fontspec")}
+    usage = Counter()
+    for element in text_elements:
+        usage[sizes.get(element.get("font"), 0)] += len("".join(element.itertext()).strip())
+    body_size = usage.most_common(1)[0][0]
+    for element in text_elements:
+        text = "".join(element.itertext()).strip()
+        bold = element.find("b")
+        if (bold is not None and text and "".join(bold.itertext()).strip() == text
+                and body_size > 0 and sizes.get(element.get("font"), 0) >= 1.35 * body_size):
+            box = bounds(element)
+            if box[2] > box[0] and box[3] > box[1]:
+                layouts.append(Layout(det=box, text=text, type="title", kind=LayoutKind.TITLE))
+            continue
+        if not re.match(r"^(?:Figure|Fig\.)\s+[A-Z0-9]+(?:[.\-–][A-Z0-9]+)*[.:]\s+", text, re.I):
+            continue
+        box = bounds(element)
+        left, top, right, bottom = box
+        if right <= left or bottom <= top:
+            continue
+        if any(0 <= top - fig_bottom <= 2 * (bottom - top) and left < fig_right and right > fig_left
+               for fig_left, _, fig_right, fig_bottom in figures):
+            layouts.append(Layout(det=box, text=text, type="text", kind=LayoutKind.TEXT))
+    return layouts
+
+
+def recognize_page(image, context, native_layouts=()):
     check_aborted(context.check_aborted)
     directory = Path(context.output_dir_path)
     source = directory / "page.png"
-    image.save(source)
+    if native_layouts:
+        with image.copy() as text_image:
+            for layout in native_layouts:
+                text_image.paste("white", layout.det)
+            text_image.save(source)
+    else:
+        image.save(source)
     with subprocess.Popen(["tesseract", str(source), str(directory / "page"), "-l", "eng", "tsv"],
                           stderr=subprocess.PIPE, encoding="utf-8", errors="replace") as process:
         try:
@@ -61,4 +130,11 @@ def recognize_page(image, context):
             raise RuntimeError(f"Tesseract failed: {stderr.strip()}")
     with (directory / "page.tsv").open(encoding="utf-8", newline="") as stream:
         layouts = list(paragraph_layouts(stream))
+    # Insert figures before the next lower text block in their column, keeping
+    # Tesseract's ordering of text blocks intact for multi-column documents.
+    for layout in sorted(native_layouts, key=lambda item: (item.det[1], item.det[0])):
+        left, top, right, _ = layout.det
+        position = next((i for i, item in enumerate(layouts)
+                         if item.det[1] >= top and item.det[0] < right and item.det[2] > left), len(layouts))
+        layouts.insert(position, layout)
     return OCRPageResult(layouts=layouts, source="tesseract", structured=build_structured_page(layouts))

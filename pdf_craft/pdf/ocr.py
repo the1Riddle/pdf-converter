@@ -27,7 +27,7 @@ from ..error import OCRError, PDFError
 from ..metering import AbortedCheck, check_aborted
 from ..ocr_config import (
     DeepSeekOCR2VendorConfig, DeepSeekOCRVendorConfig, DeepSeekOfficialOCRConfig, MiniCPMOCRVendorConfig, OCRConfig,
-    UnlimitedOCRVendorConfig, VendorOCRConfig,
+    UnlimitedOCRVendorConfig, VendorOCRConfig, TesseractOCRConfig,
 )
 from ..runtime import IO_DOMAIN, OCR_DOMAIN, ExecutionDomain, run_cancellable, temporary_directory
 from .handler import DefaultPDFHandler, PDFHandler
@@ -776,7 +776,17 @@ class OCR:
                         )
                         from ..extractor.progress import page_stage_sync
                         page_stage_sync(ref.page_index, 1)
+                        native_layouts = ()
+                        handler = self._get_pdf_handler()
+                        if isinstance(self._config, TesseractOCRConfig) and isinstance(handler, DefaultPDFHandler):
+                            from .backend import current_poppler_path
+                            from .tesseract import embedded_page_layouts
+                            native_layouts = embedded_page_layouts(
+                                pdf_path, ref.page_index, image.size,
+                                handler.poppler_path or current_poppler_path(), aborted,
+                            )
                         page = self._extractor.image2page(
+                            native_layouts=native_layouts,
                             image=image,
                             page_index=ref.page_index,
                             asset_hub=asset_hub,

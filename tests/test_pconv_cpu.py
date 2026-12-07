@@ -71,7 +71,9 @@ def test_real_cpu_cli_scan(tmp_path):
     env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path))
     command = [sys.executable, "-c", "from pconv_cli import main; raise SystemExit(main())"]
     subprocess.run([*command, "init", "--local", "--device", "cpu"], env=env, check=True)
-    subprocess.run([*command, str(source), str(output)], env=env, check=True)
+    result = subprocess.run([*command, str(source), str(output)], env=env, check=True, capture_output=True, text=True)
+    assert result.stdout.strip() == str(output)
+    assert result.stderr.count("Conversion successful.") == 1
     with ZipFile(output) as epub:
         text = " ".join(" ".join(ET.fromstring(epub.read(name)).itertext())
                         for name in epub.namelist() if name.endswith(".xhtml"))
@@ -83,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v2" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):
@@ -99,3 +101,28 @@ def test_cancel_reaps_tesseract(tmp_path):
             recognize_page(image, context)
         process.kill.assert_called_once()
         process.communicate.assert_called_once()
+
+
+def test_embedded_figure_and_heading_in_epub(tmp_path):
+    if missing_poppler() or not all(shutil.which(tool) for tool in ("tesseract", "pdftohtml")):
+        pytest.skip("requires system Poppler and Tesseract")
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.lib.utils import ImageReader
+    source = tmp_path / "mixed.pdf"
+    output = tmp_path / "mixed.epub"
+    page = Canvas(str(source), pagesize=(400, 520))
+    with Image.new("RGB", (100, 80), "blue") as diagram:
+        page.drawImage(ImageReader(diagram), 60, 330, width=100, height=80)
+    page.drawString(60, 315, "Figure 1. Network diagram")
+    page.setFont("Helvetica-Bold", 20)
+    page.drawString(60, 250, "Network design")
+    page.setFont("Helvetica", 12)
+    page.drawString(60, 200, "Computers exchange messages across the network.")
+    page.save()
+    PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(source, output)
+    with ZipFile(output) as epub:
+        roots = [ET.fromstring(epub.read(n)) for n in epub.namelist() if n.startswith("OEBPS/Text/")]
+        tags = [el for root in roots for el in root.iter()]
+        assert any(el.tag.endswith("}img") for el in tags)
+        assert any(el.tag.endswith("}h1") and el.text == "Network design" for el in tags)
+        assert any("Figure 1. Network diagram" in "".join(root.itertext()) for root in roots)
