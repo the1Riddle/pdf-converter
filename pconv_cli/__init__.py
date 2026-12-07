@@ -10,6 +10,8 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 
+from .progress import conversion_spinner
+
 
 PROVIDERS = {
     "deepseek": ("DEEPSEEK_API_KEY", None),
@@ -125,6 +127,12 @@ def convert(source, output):
     if not path.is_file():
         raise ValueError("Run pconv init first.")
     config = json.loads(path.read_text(encoding="utf-8"))
+    with conversion_spinner():
+        _convert_pdf(source, output, config, path)
+    print(output.resolve())
+
+
+def _convert_pdf(source, output, config, path):
     from pdf_craft import ConcurrentExecutor, DeepSeekOfficialOCRConfig, DeepSeekOCRLocalConfig
     from pdf_craft import FixedCapacity, OCRBillingError, PDFCraft, PDFOptions
     from pdf_craft.ocr_config import VisionChatOCRConfig
@@ -165,7 +173,6 @@ def convert(source, output):
             f"{provider} requires payment to process page {error.page_index}. "
             "Check your API balance or switch providers with 'pconv init --provider PROVIDER --model MODEL_ID'."
         ) from None
-    print(output.resolve())
 
 
 def main(argv=None):
