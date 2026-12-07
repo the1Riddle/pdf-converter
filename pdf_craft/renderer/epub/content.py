@@ -5,7 +5,7 @@ from contextlib import aclosing
 
 from epub_generator import Chapter as ChapterRecord, EpubData, generate_epub
 
-from ...extractor.chapter.chapter import Chapter, Reference, TextFlowItem, FlowItem
+from ...extractor.chapter.chapter import Chapter, Reference, TextFlowItem, FlowItem, StandaloneAsset
 from ...metering import check_aborted
 from ...runtime import IO_DOMAIN, TEX_DOMAIN, run_cancellable
 from ..paragraph import display_values
@@ -37,7 +37,7 @@ async def render_content(items, view, numbers, notify, directory, output, *, mod
     references = _ReferenceNumbers(numbers)
     reference_filename = None
 
-    def append(item):
+    def append(item, following=None):
         nonlocal reference_filename
         # Ordered content is chapter-contiguous. Only the active XHTML owns
         # occurrence counts; definition numbers remain document-wide.
@@ -55,15 +55,25 @@ async def render_content(items, view, numbers, notify, directory, output, *, mod
             info[3] += 1
             if info[3] == 1 and isinstance(item.value, TextFlowItem) and item.value.role == 'heading':
                 info[2] = ''.join(_iter_text_in_title(cast(TextFlowItem, values[0]))).strip() or 'Untitled'
-        record = _convert_chapter_to_epub(chapter, view.assets, inline_latex, references, markers)
+        record = _convert_chapter_to_epub(chapter, view.assets, inline_latex, references, markers, following)
         with info[1].open('ab') as file:
             pickle.dump(record, file, protocol=pickle.HIGHEST_PROTOCOL)
 
+    pending_image = None
     async with aclosing(notify.iterate(items)) as incoming:
         async for item in incoming:
             check_aborted(aborted)
-            await IO_DOMAIN.run(append, item)
+            if pending_image is not None:
+                neighbor = item.value if item.filename == pending_image.filename else None
+                await IO_DOMAIN.run(append, pending_image, neighbor)
+                pending_image = None
+            if isinstance(item.value, StandaloneAsset) and item.value.asset.ref == "image":
+                pending_image = item
+            else:
+                await IO_DOMAIN.run(append, item)
             await notify.append(item)
+    if pending_image is not None:
+        await IO_DOMAIN.run(append, pending_image)
     head = None
     for chapter_id, path, title, count in chapters.values():
         if not path.exists():

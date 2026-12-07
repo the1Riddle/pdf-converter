@@ -38,7 +38,7 @@ from ...extractor.chapter.text_projection import (
     iter_rendered_flow_parts,
     iter_run_content,
 )
-from .anchored import MARKER_CLASS, FloatMarkerRegistry, apply_float_markers, float_side
+from .anchored import MARKER_CLASS, FloatMarkerRegistry, apply_float_markers, float_side, paired_side
 from .latex_to_text import latex_to_plain_text
 from .toc_collection import TocCollection
 
@@ -149,19 +149,25 @@ def _convert_chapter_to_epub(
     inline_latex: bool,
     ref_id_to_number: dict,
     float_markers: FloatMarkerRegistry | None = None,
+    following=None,
 ) -> ChapterRecord:
     elements = []
     footnotes = []
     if not isinstance(ref_id_to_number, _ReferenceNumbers):
         ref_id_to_number = _ReferenceNumbers(ref_id_to_number)
 
-    for layout in chapter.flow_items:
+    for index, layout in enumerate(chapter.flow_items):
         if isinstance(layout, (DisplayFormula, StandaloneAsset)):
             asset_element = _convert_asset_to_epub(
                 asset=layout.asset, assets_path=assets_path, inline_latex=inline_latex,
                 ref_id_to_number=ref_id_to_number,
             )
-            if asset_element: elements.append(asset_element)
+            if asset_element:
+                neighbor = chapter.flow_items[index + 1] if index + 1 < len(chapter.flow_items) else following
+                side = paired_side(layout.asset, neighbor)
+                if side and float_markers is not None:
+                    elements.append(_float_marker(float_markers.new(side)))
+                elements.append(asset_element)
         elif isinstance(layout, TextFlowItem):
             _append_text_flow_item(
                 elements, layout, assets_path, inline_latex, ref_id_to_number, float_markers,
@@ -213,21 +219,16 @@ def _append_text_flow_item(
         else:
             side = float_side(text_layout, child_indexes[id(part)])
             if side is not None and float_markers is not None:
-                marker_id = float_markers.new(side)
-                elements.append(TextBlock(
-                    kind=TextKind.BODY,
-                    level=-1,
-                    content=[EpubHTMLTag(
-                        name="span",
-                        attributes=[
-                            ("class", MARKER_CLASS),
-                            ("data-pdf-craft-float", marker_id),
-                        ],
-                        )],
-                ))
+                elements.append(_float_marker(float_markers.new(side)))
             asset_element = rendered_assets[id(part)]
             assert asset_element is not None
             elements.append(asset_element)
+
+
+def _float_marker(marker_id):
+    return TextBlock(kind=TextKind.BODY, level=-1, content=[EpubHTMLTag(
+        name="span", attributes=[("class", MARKER_CLASS), ("data-pdf-craft-float", marker_id)],
+    )])
 
 
 def _extract_text_from_content(

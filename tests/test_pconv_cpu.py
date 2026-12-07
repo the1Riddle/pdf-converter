@@ -85,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng-v2" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v3" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):
@@ -126,3 +126,34 @@ def test_embedded_figure_and_heading_in_epub(tmp_path):
         assert any(el.tag.endswith("}img") for el in tags)
         assert any(el.tag.endswith("}h1") and el.text == "Network design" for el in tags)
         assert any("Figure 1. Network diagram" in "".join(root.itertext()) for root in roots)
+
+
+def test_table_and_side_images_in_reflowable_epub(tmp_path):
+    if missing_poppler() or not all(shutil.which(tool) for tool in ("tesseract", "pdftohtml")):
+        pytest.skip("requires system Poppler and Tesseract")
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.lib.utils import ImageReader
+    source, output = tmp_path / "layout.pdf", tmp_path / "layout.epub"
+    page = Canvas(str(source), pagesize=(400, 600))
+    for x, y, tx, text in [(40, 480, 110, "The image belongs on the left."),
+                            (300, 390, 80, "The image belongs on the right.")]:
+        with Image.new("RGB", (48, 48), "blue") as icon:
+            page.drawImage(ImageReader(icon), x, y, width=48, height=48)
+        page.drawString(tx, y+24, text)
+    page.drawString(40, 330, "Table 1. Locations")
+    expected = [["City", "Country"], ["Nairobi", "Kenya"], ["Paris", "France"]]
+    for i, row in enumerate(expected):
+        for x, value in zip((45, 190), row):
+            page.drawString(x, 305 - 22*i, value)
+    page.save()
+    PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(source, output)
+    with ZipFile(output) as epub:
+        body = ET.fromstring(epub.read("OEBPS/Text/head.xhtml"))
+        table = body.find(".//{*}table")
+        assert table is not None
+        assert [["".join(cell.itertext()) for cell in row] for row in table.findall(".//{*}tr")] == expected
+        for side, label in [("start", "left"), ("end", "right")]:
+            pair = body.find(f".//*[@class='pdf-craft-side-pair pair-{side}']")
+            assert pair is not None and pair.find(".//{*}img") is not None
+            assert label in "".join(pair.itertext())
+        assert b".pdf-craft-side-pair { display: block; }" in epub.read("OEBPS/styles/style.css")

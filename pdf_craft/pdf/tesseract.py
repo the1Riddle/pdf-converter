@@ -13,6 +13,9 @@ from doc_page_extractor.types import Layout, LayoutKind, OCRPageResult
 
 from ..metering import check_aborted
 from ..runtime import run_subprocess_sync
+from .native_tables import table_layouts
+from .ruled_tables import grid_layouts, ruled_grids
+from PIL import ImageDraw
 
 
 def check_tesseract():
@@ -26,8 +29,15 @@ def check_tesseract():
 
 
 def paragraph_layouts(stream):
+    return _paragraphs(_word_rows(stream))
+
+
+def _word_rows(stream):
     rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
-    words = (row for row in rows if row["level"] == "5" and row["text"].strip())
+    return (row for row in rows if row["level"] == "5" and row["text"].strip())
+
+
+def _paragraphs(words):
     for _, paragraph in groupby(words, lambda row: (row["block_num"], row["par_num"])):
         lines = []
         boxes = []
@@ -75,6 +85,8 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
 
     layouts = list(figures.values())
     text_elements = page.findall("text")
+    tables = list(table_layouts(text_elements, bounds))
+    layouts.extend(tables)
     sizes = {font.get("id"): float(font.get("size")) for font in page.findall("fontspec")}
     usage = Counter()
     for element in text_elements:
@@ -82,6 +94,9 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
     body_size = usage.most_common(1)[0][0]
     for element in text_elements:
         text = "".join(element.itertext()).strip()
+        box = bounds(element)
+        if any(t.det[0] <= box[0] and t.det[1] <= box[1] and box[2] <= t.det[2] and box[3] <= t.det[3] for t in tables):
+            continue
         bold = element.find("b")
         if (bold is not None and text and "".join(bold.itertext()).strip() == text
                 and body_size > 0 and sizes.get(element.get("font"), 0) >= 1.35 * body_size):
@@ -105,10 +120,18 @@ def recognize_page(image, context, native_layouts=()):
     check_aborted(context.check_aborted)
     directory = Path(context.output_dir_path)
     source = directory / "page.png"
-    if native_layouts:
+    grids = ruled_grids(image, [layout.det for layout in native_layouts])
+    if native_layouts or grids:
         with image.copy() as text_image:
             for layout in native_layouts:
                 text_image.paste("white", layout.det)
+            draw = ImageDraw.Draw(text_image)
+            stroke = max(3, round(max(image.size) / 200))
+            for xs, ys in grids:
+                for x in xs:
+                    draw.line((x, ys[0], x, ys[-1]), fill="white", width=stroke)
+                for y in ys:
+                    draw.line((xs[0], y, xs[-1], y), fill="white", width=stroke)
             text_image.save(source)
     else:
         image.save(source)
@@ -129,12 +152,21 @@ def recognize_page(image, context, native_layouts=()):
         if process.returncode:
             raise RuntimeError(f"Tesseract failed: {stderr.strip()}")
     with (directory / "page.tsv").open(encoding="utf-8", newline="") as stream:
-        layouts = list(paragraph_layouts(stream))
+        scanned_tables, remaining = grid_layouts(grids, _word_rows(stream))
+        layouts = list(_paragraphs(remaining))
     # Insert figures before the next lower text block in their column, keeping
     # Tesseract's ordering of text blocks intact for multi-column documents.
-    for layout in sorted(native_layouts, key=lambda item: (item.det[1], item.det[0])):
-        left, top, right, _ = layout.det
-        position = next((i for i, item in enumerate(layouts)
-                         if item.det[1] >= top and item.det[0] < right and item.det[2] > left), len(layouts))
+    for layout in sorted([*native_layouts, *scanned_tables], key=lambda item: (item.det[1], item.det[0])):
+        left, top, right, bottom = layout.det
+        position = len(layouts)
+        for i, item in enumerate(layouts):
+            x, y, x2, y2 = item.det
+            below = y >= top and x < right and x2 > left
+            beside = (layout.kind == LayoutKind.IMAGE and item.kind == LayoutKind.TEXT
+                      and (right <= x or left >= x2)
+                      and min(bottom, y2) - max(top, y) >= 0.5 * min(bottom - top, y2 - y))
+            if below or beside:
+                position = i
+                break
         layouts.insert(position, layout)
     return OCRPageResult(layouts=layouts, source="tesseract", structured=build_structured_page(layouts))

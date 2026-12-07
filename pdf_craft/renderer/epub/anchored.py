@@ -16,7 +16,7 @@ from zipfile import ZIP_STORED, ZipFile
 from ...extractor.chapter import SourceAsset, SourceTextFragment, TextFlowItem
 
 
-FloatSide = Literal["start", "end"]
+FloatSide = Literal["start", "end", "pair-start", "pair-end"]
 _XHTML_NS = "http://www.w3.org/1999/xhtml"
 _EPUB_NS = "http://www.idpf.org/2007/ops"
 _MARKER_ATTRIBUTE = "data-pdf-craft-float"
@@ -48,7 +48,18 @@ div.pdf-craft-anchored-float img {
   height: auto;
 }
 
+div.pdf-craft-side-pair {
+  display: flex;
+  align-items: flex-start;
+  gap: 1em;
+}
+div.pdf-craft-side-pair.pair-end { flex-direction: row-reverse; }
+div.pdf-craft-side-pair > div { flex: 0 1 auto; max-width: 45%; }
+div.pdf-craft-side-pair > div img { max-width: 100%; height: auto; }
+div.pdf-craft-side-pair > p { flex: 1; min-width: 0; }
 @media screen and (max-width: 35em) {
+  div.pdf-craft-side-pair { display: block; }
+  div.pdf-craft-side-pair > div { max-width: 100%; }
   div.pdf-craft-anchored-float {
     float: none;
     max-width: 100%;
@@ -127,6 +138,24 @@ def float_side(item: TextFlowItem, asset_index: int) -> FloatSide | None:
     return None
 
 
+def paired_side(asset: SourceAsset, following) -> FloatSide | None:
+    if asset.ref != "image" or not isinstance(following, TextFlowItem) or following.role != "body":
+        return None
+    if not following.children or not all(isinstance(child, SourceTextFragment) for child in following.children):
+        return None
+    first = following.children[0]
+    if first.page_index != asset.page_index or not _overlaps_vertically(asset, first):
+        return None
+    left, _, right, _ = asset.bbox
+    if right <= left or right - left > first.bbox[2] - first.bbox[0]:
+        return None
+    if all(child.page_index == asset.page_index and child.bbox[0] >= right for child in following.children):
+        return "pair-start"
+    if all(child.page_index == asset.page_index and child.bbox[2] <= left for child in following.children):
+        return "pair-end"
+    return None
+
+
 def _overlaps_vertically(asset: SourceAsset, fragment: SourceTextFragment) -> bool:
     asset_height = asset.bbox[3] - asset.bbox[1]
     fragment_height = fragment.bbox[3] - fragment.bbox[1]
@@ -187,9 +216,20 @@ def _apply_markers_to_document(root, marker_sides: dict[str, FloatSide]) -> tupl
             continue
         target = _next_sibling(container, paragraph)
         if target is not None and _is_image_wrapper(target):
-            _append_class(target, "pdf-craft-anchored-float")
-            _append_class(target, f"pdf-craft-anchored-float-{marker_sides[marker_id]}")
-            applied += 1
+            side = marker_sides[marker_id]
+            if side.startswith("pair-"):
+                text = _next_sibling(container, target)
+                if text is not None and text.tag == f"{{{_XHTML_NS}}}p":
+                    pair = ElementTree.Element(f"{{{_XHTML_NS}}}div", {"class": f"pdf-craft-side-pair {side}"})
+                    container.insert(list(container).index(target), pair)
+                    for element in (target, text):
+                        container.remove(element)
+                        pair.append(element)
+                    applied += 1
+            else:
+                _append_class(target, "pdf-craft-anchored-float")
+                _append_class(target, f"pdf-craft-anchored-float-{side}")
+                applied += 1
         # The marker lives in a deliberately empty paragraph.  Remove the
         # whole paragraph whether or not decoration succeeded to avoid a
         # visible blank line in the safe fallback path.
