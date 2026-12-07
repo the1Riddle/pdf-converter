@@ -89,7 +89,7 @@ Remote OCR sends pages to the configured service and does not require local CUDA
 
 ## pconv CLI
 
-To convert a PDF from your terminal, install this fork’s `pconv` command. Choose [remote OCR with an API key](docs/en/INSTALLATION.md#remote-ocr) or [offline OCR on an NVIDIA GPU](docs/en/INSTALLATION.md#run-pconv-locally-on-an-nvidia-gpu). After setup, run:
+To convert a PDF from your terminal, install this fork’s `pconv` command. Choose [remote OCR with an API key](docs/en/INSTALLATION.md#remote-ocr) or [offline OCR on an NVIDIA GPU](docs/en/INSTALLATION.md#run-pconv-locally-on-an-nvidia-gpu). AMD Linux users can try the [experimental ROCm setup](docs/en/INSTALLATION.md#try-local-ocr-on-amd-linux). After setup, run:
 
 ```bash
 pconv ~/Downloads/book.pdf

@@ -1,6 +1,6 @@
 # Installation Guide
 
-For the `pconv` CLI, choose [remote OCR](#remote-ocr) or [local NVIDIA GPU OCR](#run-pconv-locally-on-an-nvidia-gpu). For the Python library, start with [Choose an installation](#choose-an-installation).
+For the `pconv` CLI, choose [remote OCR](#remote-ocr), [local NVIDIA GPU OCR](#run-pconv-locally-on-an-nvidia-gpu), or the [experimental AMD Linux path](#try-local-ocr-on-amd-linux). For the Python library, start with [Choose an installation](#choose-an-installation).
 
 ## pconv command line (this fork)
 
@@ -58,6 +58,40 @@ pconv ~/Downloads/book.pdf
 ```
 
 The resulting ebook is `~/Documents/book.epub`. To choose the destination, pass it as the second argument, for example `pconv ~/Downloads/book.pdf ~/Books/my-edition.epub`.
+
+### Try local OCR on AMD Linux
+
+ROCm is opt-in while hardware validation is pending. From a checkout of
+`feature/pconv-local-accelerators`, use a fresh virtual environment. Install
+the ROCm builds of PyTorch and torchvision recommended for your GPU and driver
+using the [PyTorch installer](https://pytorch.org/get-started/locally/), then run:
+
+```bash
+python -m pip install '.[local]'
+python -c 'import torch; print(torch.__version__, torch.version.hip, torch.cuda.is_available())'
+pconv init --local --device rocm
+```
+
+The probe should print a HIP version and `True`. Local setup downloads the DeepSeek
+model. Conversion checks the saved runtime and reads the cached weights. GPU
+visibility alone does not verify OCR kernel compatibility. The extractor loads the
+model in BF16 and selects eager attention when the optional FlashAttention package
+is absent. Start with eager attention for the first hardware run.
+
+For a hardware smoke test, disconnect networking after setup and run the following
+commands from the checkout, using fresh output filenames:
+
+```bash
+pconv tests/assets/pdf/double_column.pdf double-column-rocm.epub
+pconv tests/assets/pdf/figure-caption.pdf figure-caption-rocm.epub
+```
+
+Check the EPUB reading order against the two-column original and check figure and
+caption placement against the second PDF. Capture an inference kernel trace using
+your ROCm profiler. Record GPU model, driver, HIP and package versions, peak GPU
+memory, elapsed time and the first failing operation if conversion stops.
+CUDA users can continue using `pconv init --local`. To switch runtimes, rerun
+setup with the matching PyTorch build and explicit device.
 
 ## Choose an installation
 

@@ -48,21 +48,39 @@ def setup_poppler():
         raise ValueError("Poppler setup is incomplete: " + ", ".join(missing_poppler()))
 
 
-def initialize(local, provider, model):
+def resolve_local_device(requested):
+    try:
+        import torch
+    except ImportError as error:
+        raise ValueError("Install [local] and a GPU build of PyTorch in the pconv environment.") from error
+
+    # ROCm implements PyTorch's torch.cuda interface as well.
+    runtime = None
+    if torch.version.hip:
+        runtime = "rocm"
+    elif torch.version.cuda:
+        runtime = "cuda"
+    if runtime is None or not torch.cuda.is_available():
+        raise ValueError("No usable GPU found. Check the driver and the PyTorch build used by pconv.")
+    if requested == "auto" and runtime == "rocm":
+        raise ValueError("ROCm is experimental. To try it, run pconv init --local --device rocm.")
+    if requested not in ("auto", runtime):
+        raise ValueError(f"Requested {requested}, but PyTorch uses {runtime}. Check the pconv environment or rerun pconv init --local --device {runtime}.")
+    if runtime == "rocm" and not sys.platform.startswith("linux"):
+        raise ValueError("The experimental ROCm backend requires Linux.")
+    return runtime
+
+
+def initialize(local, provider, model, device="auto"):
     setup_poppler()
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if local:
         from pdf_craft import DeepSeekOCRLocalConfig, PDFCraft
-        try:
-            import torch
-        except ImportError as error:
-            raise ValueError("Install the fork with the [local] extra and CUDA-enabled PyTorch.") from error
-        if not torch.cuda.is_available():
-            raise ValueError("Local OCR requires CUDA-enabled PyTorch and a compatible NVIDIA GPU.")
+        device = resolve_local_device(device)
         cache = path.parent / "models"
         PDFCraft().predownload_models(ocr=DeepSeekOCRLocalConfig(models_cache_path=cache))
-        config = {"backend": "local"}
+        config = {"backend": "local", "engine": "deepseek-ocr", "device": device}
     else:
         env_key, _ = PROVIDERS[provider]
         print(f"Remote OCR sends PDF pages to {provider}.")
@@ -110,6 +128,9 @@ def convert(source, output):
     provider = config.get("backend")
     executor = None
     if provider == "local":
+        if config.get("engine", "deepseek-ocr") != "deepseek-ocr":
+            raise ValueError("Unknown local OCR engine. Rerun pconv init --local.")
+        resolve_local_device(config.get("device", "cuda"))
         ocr = DeepSeekOCRLocalConfig(models_cache_path=path.parent / "models", local_only=True)
     elif provider in PROVIDERS:
         env_key, endpoint = PROVIDERS[provider]
@@ -143,12 +164,16 @@ def main(argv=None):
             parser = argparse.ArgumentParser(prog="pconv init", description="Set up Poppler and OCR.")
             backend = parser.add_mutually_exclusive_group()
             backend.add_argument("--provider", choices=PROVIDERS, default="deepseek")
-            backend.add_argument("--local", action="store_true", help="download models for local NVIDIA GPU OCR")
+            backend.add_argument("--local", action="store_true", help="cache models for local GPU OCR")
+            parser.add_argument("--device", choices=("auto", "cuda", "rocm"),
+                                help="local GPU runtime (ROCm is experimental on Linux)")
             parser.add_argument("--model", help="vision-capable chat model ID from your provider")
             args = parser.parse_args(argv[1:])
+            if args.device and not args.local:
+                parser.error("--device requires --local")
             if bool(args.model and args.model.strip()) != (args.provider != "deepseek"):
                 parser.error("--model is required for OpenAI, Google and Anthropic only")
-            initialize(args.local, args.provider, args.model)
+            initialize(args.local, args.provider, args.model, args.device or "auto")
         else:
             parser = argparse.ArgumentParser(prog="pconv", description="Convert a PDF to EPUB. First run pconv init.")
             parser.add_argument("source", type=Path, help="PDF file")
