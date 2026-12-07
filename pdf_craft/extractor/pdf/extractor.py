@@ -21,7 +21,8 @@ from ...runtime import IO_DOMAIN, temporary_directory
 class PDFExtractor:
     """PDF front end that emits a public ``.pcex`` extraction."""
 
-    def __init__(self, transform: Any) -> None:
+    def __init__(self, transform: Any, *, workspace_subdir: str | None = None) -> None:
+        self._workspace_subdir = workspace_subdir
         self._transform = transform
 
     def _backend_poppler_path(self) -> Path | None:
@@ -86,6 +87,8 @@ class PDFExtractor:
         analysing_path: Path,
         **kwargs: Any,
     ):
+        if self._workspace_subdir:
+            analysing_path = analysing_path / self._workspace_subdir
         kwargs.pop('on_extraction_event', None)
         progress = active_extraction()
         if progress is not None:

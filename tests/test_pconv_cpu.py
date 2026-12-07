@@ -1,0 +1,101 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+from unittest.mock import patch
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from pconv_cli import config_path, main, missing_poppler
+from pdf_craft import PDFCraft, PDFOptions, TesseractOCRConfig
+from pdf_craft.pdf.tesseract import check_tesseract, paragraph_layouts
+
+
+def test_cpu_selection_and_reinitialization(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    source = tmp_path / "book.pdf"
+    source.touch()
+    with patch("pconv_cli.setup_poppler"), patch("pconv_cli.resolve_local_device",
+            side_effect=AssertionError("unexpected GPU probe")), patch("pdf_craft.PDFCraft") as craft, \
+            patch("pdf_craft.pdf.tesseract.check_tesseract") as preflight:
+        assert main(["init", "--local", "--device", "cpu"]) == 0
+        saved = config_path().read_text()
+        assert json.loads(saved) == {"backend": "local", "engine": "tesseract", "device": "cpu"}
+        craft.assert_not_called()
+        args = [str(source), str(tmp_path / "book.epub")]
+        assert main(args) == 0
+        assert isinstance(craft.call_args.kwargs["pdf"].ocr, TesseractOCRConfig)
+        preflight.side_effect = ValueError("missing language pack")
+        assert main(["init", "--local", "--device", "cpu"]) == 1
+        assert config_path().read_text() == saved
+        for engine, device in [("deepseek-ocr", "cpu"), ("tesseract", "cuda")]:
+            config_path().write_text(json.dumps({"backend": "local", "engine": engine, "device": device}))
+            assert main(args) == 1
+
+
+def test_missing_english_data():
+    with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, "osd\n")):
+        with pytest.raises(ValueError, match="eng.traineddata"):
+            check_tesseract()
+
+
+def test_paragraph_order_and_pixel_bounds():
+    header = "level\tblock_num\tpar_num\tline_num\tleft\ttop\twidth\theight\ttext"
+    rows = [header, '5\t1\t1\t1\t20\t10\t20\t8\t"First', '5\t1\t1\t2\t10\t30\t30\t9\tcafé"',
+            '5\t2\t1\t1\t60\t12\t12\t8\tLast']
+    first, second = paragraph_layouts(rows)
+    assert first.text == '"First\ncafé"' and first.det == (10, 10, 40, 39)
+    assert second.text == "Last"
+    assert list(paragraph_layouts([header])) == []
+
+
+def test_real_cpu_cli_scan(tmp_path):
+    if missing_poppler() or not shutil.which("tesseract"):
+        pytest.skip("requires system Poppler and Tesseract")
+    try:
+        check_tesseract()
+    except ValueError as error:
+        pytest.skip(str(error))
+    source = tmp_path / "scan.pdf"
+    output = tmp_path / "scan.epub"
+    with Image.new("RGB", (1100, 900), "white") as page:
+        draw = ImageDraw.Draw(page)
+        font = ImageFont.load_default(size=40)
+        draw.text((100, 150), "The river flows past the village.", font=font, fill="black")
+        draw.text((100, 400), "The train arrives at noon.", font=font, fill="black")
+        page.save(source, resolution=150)
+    env = dict(os.environ, XDG_CONFIG_HOME=str(tmp_path))
+    command = [sys.executable, "-c", "from pconv_cli import main; raise SystemExit(main())"]
+    subprocess.run([*command, "init", "--local", "--device", "cpu"], env=env, check=True)
+    subprocess.run([*command, str(source), str(output)], env=env, check=True)
+    with ZipFile(output) as epub:
+        text = " ".join(" ".join(ET.fromstring(epub.read(name)).itertext())
+                        for name in epub.namelist() if name.endswith(".xhtml"))
+    assert text.index("The river flows past the village.") < text.index("The train arrives at noon.")
+
+    # A completed GPU page cache in a shared analysis directory must not skip CPU OCR.
+    old_cache = tmp_path / "work" / "ocr"
+    old_cache.mkdir(parents=True)
+    (old_cache / "done").touch()
+    PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
+        source, tmp_path / "another.epub", analysing_path=old_cache.parent)
+    assert (old_cache.parent / "tesseract-eng" / "ocr" / "page_1.xml").is_file()
+
+
+def test_cancel_reaps_tesseract(tmp_path):
+    from types import SimpleNamespace
+    from doc_page_extractor.extraction_context import AbortError
+    from pdf_craft.pdf.tesseract import recognize_page
+    with patch("pdf_craft.pdf.tesseract.subprocess.Popen") as popen:
+        process = popen.return_value.__enter__.return_value
+        process.poll.return_value = None
+        checks = iter([False, True])
+        context = SimpleNamespace(check_aborted=lambda: next(checks), output_dir_path=tmp_path)
+        with Image.new("L", (20, 20)) as image, pytest.raises(AbortError):
+            recognize_page(image, context)
+        process.kill.assert_called_once()
+        process.communicate.assert_called_once()

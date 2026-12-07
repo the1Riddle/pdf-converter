@@ -75,7 +75,11 @@ def initialize(local, provider, model, device="auto"):
     setup_poppler()
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    if local:
+    if local and device == "cpu":
+        from pdf_craft.pdf.tesseract import check_tesseract
+        check_tesseract()
+        config = {"backend": "local", "engine": "tesseract", "device": "cpu"}
+    elif local:
         from pdf_craft import DeepSeekOCRLocalConfig, PDFCraft
         device = resolve_local_device(device)
         cache = path.parent / "models"
@@ -127,7 +131,14 @@ def convert(source, output):
 
     provider = config.get("backend")
     executor = None
-    if provider == "local":
+    if provider == "local" and config.get("device") == "cpu":
+        from pdf_craft import TesseractOCRConfig
+        from pdf_craft.pdf.tesseract import check_tesseract
+        if config.get("engine") != "tesseract":
+            raise ValueError("Invalid CPU OCR engine. Rerun pconv init --local --device cpu.")
+        check_tesseract()
+        ocr = TesseractOCRConfig()
+    elif provider == "local":
         if config.get("engine", "deepseek-ocr") != "deepseek-ocr":
             raise ValueError("Unknown local OCR engine. Rerun pconv init --local.")
         resolve_local_device(config.get("device", "cuda"))
@@ -164,9 +175,9 @@ def main(argv=None):
             parser = argparse.ArgumentParser(prog="pconv init", description="Set up Poppler and OCR.")
             backend = parser.add_mutually_exclusive_group()
             backend.add_argument("--provider", choices=PROVIDERS, default="deepseek")
-            backend.add_argument("--local", action="store_true", help="cache models for local GPU OCR")
-            parser.add_argument("--device", choices=("auto", "cuda", "rocm"),
-                                help="local GPU runtime (ROCm is experimental on Linux)")
+            backend.add_argument("--local", action="store_true", help="set up local OCR")
+            parser.add_argument("--device", choices=("auto", "cpu", "cuda", "rocm"),
+                                help="local OCR device (CPU uses English Tesseract; ROCm is experimental on Linux)")
             parser.add_argument("--model", help="vision-capable chat model ID from your provider")
             args = parser.parse_args(argv[1:])
             if args.device and not args.local:

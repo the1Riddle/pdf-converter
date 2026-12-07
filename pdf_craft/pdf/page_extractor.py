@@ -12,6 +12,7 @@ from ..ocr_config import (
     DeepSeekOCR2LocalConfig,
     DeepSeekOCR2VendorConfig,
     DeepSeekOCRLocalConfig,
+    TesseractOCRConfig,
     DeepSeekOCRVendorConfig,
     MiniCPMOCRVendorConfig,
     OCRConfig,
@@ -255,6 +256,10 @@ class PageExtractorNode:
 
     def _page_results(self, *, image, page_index, size, stages, context, device_number):
         """Own pass boundaries; upstream still performs each local recognition."""
+        if isinstance(self._ocr, TesseractOCRConfig):
+            from .tesseract import recognize_page
+            yield image, recognize_page(image, context)
+            return
         from doc_page_extractor.redacter import background_color, redact, clip_layouts_to_unmasked_area
         from doc_page_extractor.structure import build_structured_page
         from ..extractor.progress import page_stage_sync

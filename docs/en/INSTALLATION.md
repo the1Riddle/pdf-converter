@@ -1,6 +1,6 @@
 # Installation Guide
 
-For the `pconv` CLI, choose [remote OCR](#remote-ocr), [local NVIDIA GPU OCR](#run-pconv-locally-on-an-nvidia-gpu), or the [experimental AMD Linux path](#try-local-ocr-on-amd-linux). For the Python library, start with [Choose an installation](#choose-an-installation).
+For the `pconv` CLI, choose [local CPU OCR](#run-pconv-locally-on-cpu), [remote OCR](#remote-ocr), [local NVIDIA GPU OCR](#run-pconv-locally-on-an-nvidia-gpu), or the [experimental AMD Linux path](#try-local-ocr-on-amd-linux). For the Python library, start with [Choose an installation](#choose-an-installation).
 
 ## pconv command line (this fork)
 
@@ -29,6 +29,26 @@ With no destination, pconv creates `~/Documents/book.epub`. You can also pass an
 Setup checks Poppler and installs missing system dependencies using apt-get on Debian/Ubuntu or Homebrew on macOS. Other platforms need Poppler installed first (see below). The default backend sends page images to the official DeepSeek OCR service. Set `DEEPSEEK_API_KEY` or enter a key during setup. Prompted keys are saved in the user's pconv configuration. Environment keys are read at conversion time.
 
 To use a vision-capable chat model for page OCR, run `pconv init --provider PROVIDER --model MODEL_ID` with the exact model ID enabled for your account. Providers are `openai` (OPENAI_API_KEY), `google` (GEMINI_API_KEY), and `anthropic` (ANTHROPIC_API_KEY). You may enter the key interactively. Setup selects a single provider for subsequent conversions. These models are asked to transcribe regions with bounding boxes; check reading order and figure placement on a sample page first.
+
+### Run pconv locally on CPU
+
+Use the base package and the system Tesseract executable for English scans. On Debian/Ubuntu, install the system packages with:
+
+```bash
+sudo apt-get install poppler-utils libpoppler-glib8 tesseract-ocr tesseract-ocr-eng
+```
+
+Install this branch in an active Python 3.11–3.13 virtual environment, then select CPU once:
+
+```bash
+python -m pip install 'git+https://github.com/the1Riddle/pdf-converter.git@feature/pconv-cpu-ocr'
+pconv init --local --device cpu
+pconv scan.pdf book.epub
+```
+
+Setup checks that `tesseract --list-langs` includes `eng`. Conversions use the saved device, work offline, and require neither a GPU nor PyTorch. The CPU engine emits text paragraphs in Tesseract's reading order. For multi-column scans, review the EPUB for page numbers or split words interrupting a paragraph. Figures, tables, and equations have no dedicated layout reconstruction in this mode.
+
+On Debian 13 with Tesseract 5.5.0 and an AMD EPYC 9V74, the CLI converted a one-page, two-sentence image-only English scan in 2.6 seconds including startup, with approximately 193 MiB peak process RSS. Both sentences appeared in order. The repository's two-column fixture produced readable prose with occasional OCR errors. The Chinese figure-caption fixture produced inaccurate English-mode text and no figure asset.
 
 ### Run pconv locally on an NVIDIA GPU
 
@@ -120,7 +140,8 @@ The extra supplies the Python runtime for local models. It does not choose a PyT
 - Ghostscript for PDF patching. It compiles the source page into a visual-only
   layer, so the original text cannot be selected beneath translated text.
 - Network and valid credentials for vendor OCR
-- A CUDA-capable NVIDIA GPU, matching PyTorch, model storage, and adequate VRAM for local OCR
+- A CUDA-capable NVIDIA GPU, matching PyTorch, model storage, and adequate VRAM for local NVIDIA DeepSeek OCR
+- Tesseract and English language data for local CPU OCR
 
 PySide6/Qt is installed as a Python dependency. PDF patching also needs suitable
 local fonts. Vector inline-formula rendering is optional: when enabled it needs

@@ -34,7 +34,7 @@ from .extractor.progress import extraction_facade
 from .footnote import FootnoteOptions
 from .llm import LLM
 from .metering import AbortedCheck, OCRTokensMetering
-from .ocr_config import OCRConfig
+from .ocr_config import OCRConfig, TesseractOCRConfig
 from .pdf.handler import _materialize_pdf_handler
 from .pdf import (
     AsyncPDFHandler,
@@ -726,9 +726,10 @@ class AsyncPDFCraft:
     async def _pdf_extractor(
         self, source: Path, options: ExtractionOptions,
     ) -> AsyncIterator[PDFExtractor]:
+        workspace_subdir = "tesseract-eng" if self._pdf and isinstance(self._pdf.ocr, TesseractOCRConfig) else None
         handler = self._pdf.pdf_handler if self._pdf is not None else None
         if handler is None or self._engine is not None:
-            yield PDFExtractor(self._pdf_engine())
+            yield PDFExtractor(self._pdf_engine(), workspace_subdir=workspace_subdir)
             return
         async with temporary_directory("pdf-craft-pdf-pages-") as directory:
             native_result = None
@@ -750,7 +751,7 @@ class AsyncPDFCraft:
             )
             engine = self._pdf_engine(materialized)
             engine._native_metadata_result = native_result
-            yield PDFExtractor(engine)
+            yield PDFExtractor(engine, workspace_subdir=workspace_subdir)
 
     def _pdf_engine(self, pdf_handler: PDFHandler | None = None):
         if self._engine is not None:

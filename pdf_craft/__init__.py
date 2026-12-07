@@ -67,6 +67,7 @@ from .ocr_config import (
     DeepSeekOCR2LocalConfig,
     DeepSeekOCR2VendorConfig,
     DeepSeekOCRLocalConfig,
+    TesseractOCRConfig,
     DeepSeekOCRVendorConfig,
     DeepSeekOfficialOCRConfig,
     LocalOCRConfig,

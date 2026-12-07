@@ -7,6 +7,11 @@ from .to_path import to_path
 
 
 @dataclass(frozen=True)
+class TesseractOCRConfig:
+    """Recognize English text using the system Tesseract CPU runtime."""
+
+
+@dataclass(frozen=True)
 class DeepSeekOCRLocalConfig:
     models_cache_path: Path | None = None
     local_only: bool = False
@@ -168,7 +173,7 @@ def _validate_vendor_retry(retry_times: int, retry_interval_seconds: float) -> N
 
 
 LocalOCRConfig: TypeAlias = (
-    DeepSeekOCRLocalConfig | DeepSeekOCR2LocalConfig | UnlimitedOCRLocalConfig
+    DeepSeekOCRLocalConfig | DeepSeekOCR2LocalConfig | UnlimitedOCRLocalConfig | TesseractOCRConfig
 )
 VendorOCRConfig: TypeAlias = (
     DeepSeekOCRVendorConfig | DeepSeekOCR2VendorConfig | UnlimitedOCRVendorConfig
@@ -176,6 +181,7 @@ VendorOCRConfig: TypeAlias = (
 )
 OCRConfig: TypeAlias = LocalOCRConfig | VendorOCRConfig
 OCRMode: TypeAlias = Literal[
+    "tesseract-local",
     "deepseek-ocr-local",
     "deepseek-ocr2-local",
     "unlimited-ocr-local",
