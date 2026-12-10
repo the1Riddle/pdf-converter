@@ -85,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng-v5" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v6" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):
@@ -233,3 +233,60 @@ def test_code_and_book_links_resolve_in_the_final_epub(tmp_path):
             assert target.find(".//{*}img") is not None
     assert [code.text for root in docs.values() for code in root.findall(".//{*}pre/{*}code")] == [
         'if x < 10:\n    print("A & B")']
+
+
+def test_precise_links_and_separate_chapter_openings(tmp_path):
+    if missing_poppler() or not all(shutil.which(tool) for tool in ("tesseract", "pdftohtml")):
+        pytest.skip("requires system Poppler and Tesseract")
+    from posixpath import dirname, join, normpath
+    from reportlab.pdfgen.canvas import Canvas
+    source, output = tmp_path / "chapters.pdf", tmp_path / "chapters.epub"
+    page = Canvas(str(source), pagesize=(450, 560))
+    sentence = "See Chapter 9, then Chapter 10 for examples."
+    page.drawString(45, 440, sentence)
+    for label, target in [("Chapter 9", "nine"), ("Chapter 10", "ten")]:
+        x = 45 + page.stringWidth(sentence.split(label)[0])
+        page.linkRect("", target, (x, 437, x + page.stringWidth(label), 451))
+    # One label crosses a font change and continues onto the following line.
+    page.drawString(45, 400, "Read the ")
+    x = 45 + page.stringWidth("Read the ")
+    page.drawString(x, 400, "project ")
+    start = x
+    x += page.stringWidth("project ")
+    page.setFont("Helvetica-Bold", 12)
+    page.drawString(x, 400, "setup")
+    page.linkURL("https://example.org/setup", (start, 398, x + page.stringWidth("setup"), 411))
+    page.setFont("Helvetica", 12)
+    page.drawString(45, 384, "guide, available online.")
+    page.linkURL("https://example.org/setup", (45, 382, 45 + page.stringWidth("guide"), 395))
+    for number, target, title in [(9, "nine", ["Using API Infrastructure", "to Evolve"]),
+                                  (10, "ten", ["Wrap-up"])]:
+        page.showPage()
+        page.bookmarkPage(target)
+        page.setFont("Helvetica-Bold", 18)
+        page.drawRightString(405, 490, f"CHAPTER {number}")
+        page.line(160, 480, 405, 480)
+        page.setFont("Helvetica-Bold", 24)
+        for index, line in enumerate(title):
+            page.drawRightString(405, 448 - index * 27, line)
+        page.setFont("Helvetica", 12)
+        page.drawString(45, 330, f"This is the opening paragraph of chapter {number}.")
+    page.save()
+    PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(source, output)
+    with ZipFile(output) as epub:
+        docs = {n: ET.fromstring(epub.read(n)) for n in epub.namelist() if n.endswith(".xhtml")}
+    nav = next(root for name, root in docs.items() if name.endswith("/nav.xhtml"))
+    titles = ["Chapter 9: Using API Infrastructure to Evolve", "Chapter 10: Wrap-up"]
+    nav_links = {a.text: a.get("href") for a in nav.findall(".//{*}a")}
+    intro_name, para = next((name, p) for name, root in docs.items() for p in root.findall(".//{*}p")
+                            if sentence in "".join(p.itertext()))
+    links = para.findall("{*}a")
+    assert [a.text for a in links] == ["Chapter 9", "Chapter 10"]
+    for number, title, anchor in zip((9, 10), titles, links):
+        target, fragment = anchor.attrib["href"].split("#")
+        target = normpath(join(dirname(intro_name), target))
+        assert target == normpath(join("OEBPS", nav_links[title]))
+        assert docs[target].find(f".//*[@id='{fragment}']").text == title
+        assert f"opening paragraph of chapter {number}." in "".join(docs[target].itertext())
+    assert [a.text for a in docs[intro_name].findall(".//{*}a[@href='https://example.org/setup']")] == [
+        "project setup", "guide"]

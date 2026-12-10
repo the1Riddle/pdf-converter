@@ -11,7 +11,88 @@ def monospace_fonts(page):
             if re.search("mono|courier|consolas|menlo|inconsolata", font.get("family", ""), re.I)}
 
 
-def native_rich_layouts(page, bounds, excluded, mono):
+def annotated_ranges(path, page_index, size):
+    """Read annotation geometry and glyph selections in the same PDF coordinate system."""
+    from PySide6.QtCore import QModelIndex
+    from PySide6.QtPdf import QPdfDocument, QPdfLinkModel
+
+    doc = QPdfDocument()
+    if doc.load(str(path)) != QPdfDocument.Error.None_:
+        return []
+    number = page_index - 1
+    dimensions = doc.pagePointSize(number)
+    if dimensions.isEmpty():
+        return []
+    sx, sy = size[0] / dimensions.width(), size[1] / dimensions.height()
+    model = QPdfLinkModel()
+    model.setDocument(doc)
+    model.setPage(number)
+    annotations = []
+    for row in range(model.rowCount(QModelIndex())):
+        link = model.data(model.index(row, 0), QPdfLinkModel.Role.Link.value)
+        href = link.url().toString()
+        if not href and link.page() >= 0:
+            href = f"#pconv-target-{link.page() + 1}"
+        elif not re.match(r"https?://", href, re.I):
+            continue
+        annotations.extend((rect, href) for rect in link.rectangles())
+    if not annotations:
+        return []
+
+    result = []
+    offset = 0
+    for line in doc.getAllText(number).text().splitlines(keepends=True):
+        length = len(line.rstrip("\r\n"))
+        bounds = doc.getSelectionAtIndex(number, offset, length).boundingRectangle()
+        candidates = [(rect, href) for rect, href in annotations if rect.intersects(bounds)]
+        if candidates:
+            chars = [doc.getSelectionAtIndex(number, offset + i, 1) for i in range(length)]
+            for rect, href in candidates:
+                selected = [c for c in chars if rect.contains(c.boundingRectangle().center())]
+                label = "".join(c.text() for c in selected).strip()
+                if label:
+                    result.append((max(rect.left(), bounds.left()) * sx, bounds.center().y() * sy,
+                                   min(rect.right(), bounds.right()) * sx, label, href))
+        offset += len(line)
+    return sorted(result)
+
+
+def linked_line(line, ranges, box):
+    text = ""
+    last = box[0]
+    for element, bounds in line:
+        if bounds[0] - last > (box[3] - box[1]) * .18:
+            text += " "
+        text += "".join(element.itertext())
+        last = bounds[2]
+
+    root = ET.Element("line")
+    end = 0
+    for left, y, right, label, href in ranges:
+        if not (box[1] <= y <= box[3] and left < box[2] and right > box[0]):
+            continue
+        pattern = r"\s+".join(re.escape(word) for word in label.split())
+        matches = list(re.compile(pattern).finditer(text, end))
+        if not matches:
+            continue
+        # Repeated labels on one line are distinguished by horizontal position.
+        fraction = (left - box[0]) / max(1, box[2] - box[0])
+        match = min(matches, key=lambda m: abs(m.start() - len(text) * fraction))
+        gap = text[end:match.start()]
+        if len(root):
+            root[-1].tail = gap
+        else:
+            root.text = gap
+        ET.SubElement(root, "a", href=href).text = match[0]
+        end = match.end()
+    if len(root):
+        root[-1].tail = text[end:]
+    else:
+        root.text = text
+    return ET.tostring(root, encoding="unicode")
+
+
+def native_rich_layouts(page, bounds, excluded, mono, ranges):
     lines = []
     for el in page.findall("text"):
         x, y, right, bottom = bounds(el)
@@ -57,29 +138,7 @@ def native_rich_layouts(page, bounds, excluded, mono):
                 last = b[2]
             code.append(("".join(pieces), box, pitch))
         elif any(el.find(".//a") is not None or re.search(r"(?:https?://|www\.)", "".join(el.itertext()), re.I)
-                 for el, _ in line):
-            root = ET.Element("line")
-            def append(value):
-                if len(root):
-                    root[-1].tail = (root[-1].tail or "") + value
-                else:
-                    root.text = (root.text or "") + value
-            def copy(el):
-                href = el.get("href", "")
-                internal = re.fullmatch(r"layout\.html#([1-9][0-9]*)", href)
-                if el.tag == "a" and (internal or re.match(r"https?://", href, re.I)):
-                    dest = "#pconv-target-" + internal[1] if internal else href
-                    ET.SubElement(root, "a", href=dest).text = "".join(el.itertext())
-                else:
-                    append(el.text or "")
-                    for child in el:
-                        copy(child)
-                        append(child.tail or "")
-            last = box[0]
-            for el, b in line:
-                if b[0]-last > (box[3]-box[1])*.18:
-                    append(" ")
-                copy(el)
-                last = b[2]
+                 for el, _ in line) or any(box[1] <= y <= box[3] and left < box[2] and right > box[0]
+                                          for left, y, right, _, _ in ranges):
             yield Layout(det=box, type="native-links", kind=LayoutKind.TEXT,
-                         text=ET.tostring(root, encoding="unicode"))
+                         text=linked_line(line, ranges, box))

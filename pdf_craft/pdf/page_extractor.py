@@ -368,7 +368,7 @@ class PageExtractorNode:
                 continue
 
             if (isinstance(self._ocr, TesseractOCRConfig) and len(block.layouts) == 1
-                    and block.layouts[0].type in ("native-code", "native-links")):
+                    and block.layouts[0].type in ("native-code", "native-links", "native-chapter")):
                 yield PageLayout(ref=block.layouts[0].type, det=block.det, text=block.text or "",
                                  hash=None, order=0), False
                 continue

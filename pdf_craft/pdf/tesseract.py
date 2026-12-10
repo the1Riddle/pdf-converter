@@ -15,7 +15,7 @@ from ..metering import check_aborted
 from ..runtime import run_subprocess_sync
 from ..bullets import BULLET_PREFIX
 from .native_bullets import bullet_layouts
-from .native_references import monospace_fonts, native_rich_layouts
+from .native_references import annotated_ranges, monospace_fonts, native_rich_layouts
 from .native_tables import table_layouts
 from .ruled_tables import grid_layouts, ruled_grids
 from PIL import ImageDraw
@@ -66,6 +66,49 @@ def _text_layout(lines, boxes):
                   type="text", kind=LayoutKind.TEXT)
 
 
+def chapter_opening(elements, outline, bounds, sizes, body_size, height):
+    """Group a chapter marker and its display title before page layout analysis."""
+    visible = sorted((el for el in elements if "".join(el.itertext()).strip()),
+                     key=lambda el: (bounds(el)[1], bounds(el)[0]))
+    if not visible:
+        return None, ()
+    marker = visible[0]
+    match = re.fullmatch(r"chapter\s+(\d+)[.:]?", "".join(marker.itertext()).strip(), re.I)
+    if not match or bounds(marker)[1] > height * .35:
+        return None, ()
+    name = f"Chapter {match[1]}"
+    bookmark = next((title for title in outline
+                     if re.match(re.escape(name) + r"(?:[.:\s]|$)", title, re.I)), None)
+    claimed = [marker]
+    title = []
+    marker_box = bounds(marker)
+    previous = marker_box
+    for el in visible[1:]:
+        box = bounds(el)
+        font_size = sizes.get(el.get("font"), 0)
+        if (font_size < 1.25 * body_size or box[1] - previous[3] > 2 * (previous[3] - previous[1])
+                or (title and el.get("font") != claimed[-1].get("font"))):
+            break
+        title.append("".join(el.itertext()).strip())
+        claimed.append(el)
+        previous = box
+    if not bookmark:
+        marker_size = sizes.get(marker.get("font"), 0)
+        if marker_size < 1.15 * body_size:
+            return None, ()
+        # An isolated display-size marker can be the entire chapter opener.
+        if not title and (marker_size < 1.5 * body_size or marker_box[1] < .08 * height):
+            return None, ()
+    label = " ".join(title)
+    if bookmark:
+        label = bookmark[len(name):].lstrip(" .:–-")
+    boxes = [bounds(el) for el in claimed]
+    box = (min(b[0] for b in boxes), min(b[1] for b in boxes),
+           max(b[2] for b in boxes), max(b[3] for b in boxes))
+    return Layout(det=box, text=f"{name}: {label}" if label else name,
+                  type="native-chapter", kind=LayoutKind.TITLE), claimed
+
+
 def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
     """Locate embedded figures, captions and prominent headings in rendered coordinates."""
     command = str(poppler_path / "pdftohtml") if poppler_path else "pdftohtml"
@@ -74,7 +117,8 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
         try:
             run_subprocess_sync(command, "-q", "-xml", "-f", str(page_index), "-l", str(page_index),
                                 str(pdf_path.resolve()), str(target), aborted=aborted)
-            page = ElementTree.parse(target).find("page")
+            document = ElementTree.parse(target)
+            page = document.find("page")
         except (OSError, RuntimeError, ElementTree.ParseError):
             return []
     if page is None or not any("".join(text.itertext()).strip() for text in page.findall("text")):
@@ -108,7 +152,14 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
     for element in text_elements:
         usage[sizes.get(element.get("font"), 0)] += len("".join(element.itertext()).strip())
     body_size = usage.most_common(1)[0][0]
+    outline = [" ".join((item.text or "").split())
+               for item in document.findall(f".//outline/item[@page='{page_index}']")]
+    chapter, claimed = chapter_opening(text_elements, outline, bounds, sizes, body_size, height)
+    if chapter:
+        layouts.append(chapter)
     for element in text_elements:
+        if element in claimed:
+            continue
         text = "".join(element.itertext()).strip()
         box = bounds(element)
         if any(t.det[0] <= box[0] and t.det[1] <= box[1] and box[2] <= t.det[2] and box[3] <= t.det[3] for t in (*tables, *bullets)):
@@ -129,7 +180,8 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
         if any(0 <= top - fig_bottom <= 2 * (bottom - top) and left < fig_right and right > fig_left
                for fig_left, _, fig_right, fig_bottom in figures):
             layouts.append(Layout(det=box, text=text, type="text", kind=LayoutKind.TEXT))
-    layouts.extend(native_rich_layouts(page, bounds, [layout.det for layout in layouts], mono))
+    ranges = annotated_ranges(pdf_path, page_index, size) if page.find(".//a") is not None else []
+    layouts.extend(native_rich_layouts(page, bounds, [layout.det for layout in layouts], mono, ranges))
     return layouts
 
 
@@ -178,7 +230,7 @@ def recognize_page(image, context, native_layouts=()):
         position = len(layouts)
         for i, item in enumerate(layouts):
             x, y, x2, y2 = item.det
-            below = y >= top and x < right and x2 > left
+            below = y >= top and (layout.type == "native-chapter" or (x < right and x2 > left))
             beside = (layout.kind == LayoutKind.IMAGE and item.kind == LayoutKind.TEXT
                       and (right <= x or left >= x2)
                       and min(bottom, y2) - max(top, y) >= 0.5 * min(bottom - top, y2 - y))

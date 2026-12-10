@@ -1,1 +1,1 @@
-TITLE_TAGS = ("title", "sub_title")
+TITLE_TAGS = ("title", "sub_title", "native-chapter")
