@@ -13,6 +13,8 @@ from doc_page_extractor.types import Layout, LayoutKind, OCRPageResult
 
 from ..metering import check_aborted
 from ..runtime import run_subprocess_sync
+from ..bullets import BULLET_PREFIX
+from .native_bullets import bullet_layouts
 from .native_tables import table_layouts
 from .ruled_tables import grid_layouts, ruled_grids
 from PIL import ImageDraw
@@ -43,14 +45,24 @@ def _paragraphs(words):
         boxes = []
         for _, line in groupby(paragraph, lambda row: row["line_num"]):
             tokens = []
+            line_boxes = []
             for row in line:
                 tokens.append(row["text"])
                 x, y = int(row["left"]), int(row["top"])
-                boxes.append((x, y, x + int(row["width"]), y + int(row["height"])))
-            lines.append(" ".join(tokens))
-        left, top, right, bottom = zip(*boxes)
-        yield Layout(det=(min(left), min(top), max(right), max(bottom)), text="\n".join(lines),
-                     type="text", kind=LayoutKind.TEXT)
+                line_boxes.append((x, y, x + int(row["width"]), y + int(row["height"])))
+            text = " ".join(tokens)
+            if lines and BULLET_PREFIX.match(text):
+                yield _text_layout(lines, boxes)
+                lines, boxes = [], []
+            lines.append(text)
+            boxes.extend(line_boxes)
+        yield _text_layout(lines, boxes)
+
+
+def _text_layout(lines, boxes):
+    left, top, right, bottom = zip(*boxes)
+    return Layout(det=(min(left), min(top), max(right), max(bottom)), text="\n".join(lines),
+                  type="text", kind=LayoutKind.TEXT)
 
 
 def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
@@ -87,6 +99,8 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
     text_elements = page.findall("text")
     tables = list(table_layouts(text_elements, bounds))
     layouts.extend(tables)
+    bullets = list(bullet_layouts(text_elements, bounds, [layout.det for layout in layouts]))
+    layouts.extend(bullets)
     sizes = {font.get("id"): float(font.get("size")) for font in page.findall("fontspec")}
     usage = Counter()
     for element in text_elements:
@@ -95,7 +109,7 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
     for element in text_elements:
         text = "".join(element.itertext()).strip()
         box = bounds(element)
-        if any(t.det[0] <= box[0] and t.det[1] <= box[1] and box[2] <= t.det[2] and box[3] <= t.det[3] for t in tables):
+        if any(t.det[0] <= box[0] and t.det[1] <= box[1] and box[2] <= t.det[2] and box[3] <= t.det[3] for t in (*tables, *bullets)):
             continue
         bold = element.find("b")
         if (bold is not None and text and "".join(bold.itertext()).strip() == text

@@ -90,4 +90,4 @@ async def render_content(items, view, numbers, notify, directory, output, *, mod
         epub_data=data, epub_file_path=output, lan=_label_language(label_language), table_render=table_render,
         latex_render=latex_render, assert_not_aborted=lambda: check_aborted(lambda: cancelled() or aborted()),
     ), original_aborted=aborted)
-    await IO_DOMAIN.run(apply_float_markers, output, markers.sides)
+    await IO_DOMAIN.run(apply_float_markers, output, markers.sides, markers.has_bullets)

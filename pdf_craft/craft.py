@@ -726,7 +726,7 @@ class AsyncPDFCraft:
     async def _pdf_extractor(
         self, source: Path, options: ExtractionOptions,
     ) -> AsyncIterator[PDFExtractor]:
-        workspace_subdir = "tesseract-eng-v3" if self._pdf and isinstance(self._pdf.ocr, TesseractOCRConfig) else None
+        workspace_subdir = "tesseract-eng-v4" if self._pdf and isinstance(self._pdf.ocr, TesseractOCRConfig) else None
         handler = self._pdf.pdf_handler if self._pdf is not None else None
         if handler is None or self._engine is not None:
             yield PDFExtractor(self._pdf_engine(), workspace_subdir=workspace_subdir)

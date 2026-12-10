@@ -1,5 +1,6 @@
 import re
 
+from ...bullets import BULLET_PREFIX
 from ...language import is_latin_letter
 from ...markdown.paragraph import HTMLTag
 from .chapter import BlockMember
@@ -92,6 +93,9 @@ def check_mergeable(
     text2_stripped = text2.lstrip()
 
     if not text1_stripped or not text2_stripped:
+        return False
+
+    if BULLET_PREFIX.match(text2_stripped) or BULLET_PREFIX.match(text1_stripped):
         return False
 
     # 条件1：前一个段落如果以句尾符号结尾，说明是完整段落，不应合并

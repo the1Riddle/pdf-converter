@@ -1,6 +1,7 @@
 from pathlib import Path
 from ...runtime import IO_DOMAIN, TEX_DOMAIN, run_cancellable, worker_iter
 from ...common import read_xml
+from ...bullets import BULLET_PREFIX
 from typing import Generator, Literal
 
 from epub_generator import (
@@ -126,7 +127,7 @@ async def render_epub_file(
         ),
         original_aborted=aborted,
     )
-    await IO_DOMAIN.run(apply_float_markers, epub_path, float_markers.sides)
+    await IO_DOMAIN.run(apply_float_markers, epub_path, float_markers.sides, float_markers.has_bullets)
 
 
 def _iter_text_in_title(title_layout: TextFlowItem):
@@ -212,6 +213,10 @@ def _append_text_flow_item(
                 list(iter_run_content(part)), inline_latex, ref_id_to_number,
             ))
             if content:
+                if (float_markers is not None and text_layout.role == "body"
+                        and isinstance(content[0], str)
+                        and BULLET_PREFIX.match(content[0] + ("x" if len(content) > 1 else ""))):
+                    float_markers.has_bullets = True
                 elements.append(TextBlock(
                     kind=TextKind.HEADLINE if text_layout.role == "heading" else TextKind.BODY,
                     level=text_layout.level, content=content,

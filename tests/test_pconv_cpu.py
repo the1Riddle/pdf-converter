@@ -85,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng-v3" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v4" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):
@@ -157,3 +157,28 @@ def test_table_and_side_images_in_reflowable_epub(tmp_path):
             assert pair is not None and pair.find(".//{*}img") is not None
             assert label in "".join(pair.itertext())
         assert b".pdf-craft-side-pair { display: block; }" in epub.read("OEBPS/styles/style.css")
+
+
+def test_heading_intro_bullets_and_following_paragraph(tmp_path):
+    if missing_poppler() or not all(shutil.which(tool) for tool in ("tesseract", "pdftohtml")):
+        pytest.skip("requires system Poppler and Tesseract")
+    from reportlab.pdfgen.canvas import Canvas
+    source, output = tmp_path / "list.pdf", tmp_path / "list.epub"
+    page = Canvas(str(source), pagesize=(450, 560))
+    page.setFont("Helvetica-Bold", 22)
+    page.drawString(55, 474, "Chapter overview")
+    page.setFont("Helvetica", 12)
+    for x, y, text in [(55, 425, "The book covers these topics:"), (69, 387, "•  Read a chapter"),
+                       (82, 370, "and compare the examples."), (69, 342, "- Review your notes"),
+                       (55, 297, "Continue with the next chapter.")]:
+        page.drawString(x, y, text)
+    page.save()
+    PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(source, output)
+    with ZipFile(output) as epub:
+        blocks = [el for name in epub.namelist() if name.startswith("OEBPS/Text/")
+                  for el in ET.fromstring(epub.read(name)).find("{*}body")]
+        assert [el.tag.split("}")[-1] for el in blocks] == ["h1", "p", "ul", "p"]
+        assert [el.text for el in blocks[2].findall("{*}li")] == [
+            "Read a chapter and compare the examples.", "Review your notes"]
+        assert blocks[0].get("class") == blocks[1].get("class") == "pdf-craft-list-intro"
+        assert blocks[3].text == "Continue with the next chapter."

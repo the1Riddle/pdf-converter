@@ -13,6 +13,7 @@ from typing import Literal
 from xml.etree import ElementTree
 from zipfile import ZIP_STORED, ZipFile
 
+from ...bullets import BULLET_PREFIX
 from ...extractor.chapter import SourceAsset, SourceTextFragment, TextFlowItem
 
 
@@ -78,6 +79,7 @@ class FloatMarkerRegistry:
     occurrence, so each eligible occurrence receives a short-lived marker.
     """
 
+    has_bullets: bool = False
     _sides: dict[str, FloatSide] = field(default_factory=dict)
 
     def new(self, side: FloatSide) -> str:
@@ -163,7 +165,7 @@ def _overlaps_vertically(asset: SourceAsset, fragment: SourceTextFragment) -> bo
     return overlap > 0 and overlap / min(asset_height, fragment_height) >= 0.35
 
 
-def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide]) -> None:
+def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide], has_bullets=False) -> None:
     """Replace internal markers in a generated EPUB with optional float CSS.
 
     ``epub-generator`` intentionally exposes image blocks but no image-class
@@ -172,13 +174,14 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide]) -> 
     block.  All markers are removed even when a target cannot be found, so a
     failed best-effort enhancement leaves a clean block-layout EPUB.
     """
-    if not marker_sides:
+    if not marker_sides and not has_bullets:
         return
 
     ElementTree.register_namespace("", _XHTML_NS)
     ElementTree.register_namespace("epub", _EPUB_NS)
     replacements: dict[str, bytes] = {}
     applied = 0
+    lists_changed = False
 
     with ZipFile(epub_path) as source:
         for info in source.infolist():
@@ -186,6 +189,9 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide]) -> 
                 continue
             root = ElementTree.fromstring(source.read(info.filename))
             changed, count = _apply_markers_to_document(root, marker_sides)
+            if has_bullets and _group_bullets(root):
+                lists_changed = True
+                changed = True
             if changed:
                 replacements[info.filename] = ElementTree.tostring(
                     root, encoding="utf-8", xml_declaration=True,
@@ -194,10 +200,45 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide]) -> 
 
         if not replacements:
             return
-        if applied:
+        if applied or lists_changed:
             style_name = "OEBPS/styles/style.css"
-            replacements[style_name] = source.read(style_name) + _FLOAT_CSS.encode("utf-8")
+            replacements[style_name] = source.read(style_name)
+            if applied:
+                replacements[style_name] += _FLOAT_CSS.encode("utf-8")
+            if lists_changed:
+                replacements[style_name] += b"\n.pdf-craft-list, .pdf-craft-list-intro { text-align: start; }\nul.pdf-craft-list { padding-inline-start: 1.5em; }\n"
         _rewrite_epub(epub_path, source, replacements)
+
+
+def _group_bullets(root):
+    body = root.find(f"{{{_XHTML_NS}}}body")
+    if body is None:
+        return False
+    current = None
+    changed = False
+    siblings = list(body)
+    for index, paragraph in enumerate(siblings):
+        prefix = paragraph.text or ""
+        marker = BULLET_PREFIX.match(prefix + ("x" if len(paragraph) else ""))
+        if paragraph.tag != f"{{{_XHTML_NS}}}p" or not marker:
+            current = None
+            continue
+        if current is None:
+            current = ElementTree.Element(f"{{{_XHTML_NS}}}ul", {"class": "pdf-craft-list"})
+            # Keep the lead-in and its section heading on the prose margin.
+            previous = index - 1
+            if previous >= 0 and siblings[previous].tag == f"{{{_XHTML_NS}}}p":
+                _append_class(siblings[previous], "pdf-craft-list-intro")
+                previous -= 1
+            if previous >= 0 and siblings[previous].tag in {f"{{{_XHTML_NS}}}h{i}" for i in range(1, 7)}:
+                _append_class(siblings[previous], "pdf-craft-list-intro")
+            body.insert(list(body).index(paragraph), current)
+        body.remove(paragraph)
+        paragraph.tag = f"{{{_XHTML_NS}}}li"
+        paragraph.text = paragraph.text[marker.end():]
+        current.append(paragraph)
+        changed = True
+    return changed
 
 
 def _apply_markers_to_document(root, marker_sides: dict[str, FloatSide]) -> tuple[bool, int]:
