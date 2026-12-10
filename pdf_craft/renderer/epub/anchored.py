@@ -13,6 +13,7 @@ from typing import Literal
 from xml.etree import ElementTree
 from zipfile import ZIP_STORED, ZipFile
 
+from .book_links import restore_book_links
 from ...bullets import BULLET_PREFIX
 from ...extractor.chapter import SourceAsset, SourceTextFragment, TextFlowItem
 
@@ -174,8 +175,6 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide], has
     block.  All markers are removed even when a target cannot be found, so a
     failed best-effort enhancement leaves a clean block-layout EPUB.
     """
-    if not marker_sides and not has_bullets:
-        return
 
     ElementTree.register_namespace("", _XHTML_NS)
     ElementTree.register_namespace("epub", _EPUB_NS)
@@ -184,19 +183,17 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide], has
     lists_changed = False
 
     with ZipFile(epub_path) as source:
-        for info in source.infolist():
-            if not info.filename.startswith("OEBPS/Text/") or not info.filename.endswith(".xhtml"):
-                continue
-            root = ElementTree.fromstring(source.read(info.filename))
-            changed, count = _apply_markers_to_document(root, marker_sides)
+        documents = {info.filename: ElementTree.fromstring(source.read(info.filename))
+                     for info in source.infolist() if info.filename.startswith("OEBPS/Text/")
+                     and info.filename.endswith(".xhtml")}
+        for root in documents.values():
+            _, count = _apply_markers_to_document(root, marker_sides)
             if has_bullets and _group_bullets(root):
                 lists_changed = True
-                changed = True
-            if changed:
-                replacements[info.filename] = ElementTree.tostring(
-                    root, encoding="utf-8", xml_declaration=True,
-                )
             applied += count
+        restore_book_links(documents)
+        for filename, root in documents.items():
+            replacements[filename] = ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
 
         if not replacements:
             return

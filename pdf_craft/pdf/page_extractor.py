@@ -367,6 +367,11 @@ class PageExtractorNode:
             if is_footnote and not includes_footnotes:
                 continue
 
+            if (isinstance(self._ocr, TesseractOCRConfig) and len(block.layouts) == 1
+                    and block.layouts[0].type in ("native-code", "native-links")):
+                yield PageLayout(ref=block.layouts[0].type, det=block.det, text=block.text or "",
+                                 hash=None, order=0), False
+                continue
             text = self._normalize_block_text(block)
             det = self._normalize_layout_det(image.size, block.det)
             if det is None:

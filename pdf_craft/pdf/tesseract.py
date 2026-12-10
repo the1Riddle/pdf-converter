@@ -15,6 +15,7 @@ from ..metering import check_aborted
 from ..runtime import run_subprocess_sync
 from ..bullets import BULLET_PREFIX
 from .native_bullets import bullet_layouts
+from .native_references import monospace_fonts, native_rich_layouts
 from .native_tables import table_layouts
 from .ruled_tables import grid_layouts, ruled_grids
 from PIL import ImageDraw
@@ -97,7 +98,8 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
 
     layouts = list(figures.values())
     text_elements = page.findall("text")
-    tables = list(table_layouts(text_elements, bounds))
+    mono = monospace_fonts(page)
+    tables = list(table_layouts(text_elements, bounds, mono))
     layouts.extend(tables)
     bullets = list(bullet_layouts(text_elements, bounds, [layout.det for layout in layouts]))
     layouts.extend(bullets)
@@ -112,7 +114,7 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
         if any(t.det[0] <= box[0] and t.det[1] <= box[1] and box[2] <= t.det[2] and box[3] <= t.det[3] for t in (*tables, *bullets)):
             continue
         bold = element.find("b")
-        if (bold is not None and text and "".join(bold.itertext()).strip() == text
+        if (bold is not None and element.get("font") not in mono and text and "".join(bold.itertext()).strip() == text
                 and body_size > 0 and sizes.get(element.get("font"), 0) >= 1.35 * body_size):
             box = bounds(element)
             if box[2] > box[0] and box[3] > box[1]:
@@ -127,6 +129,7 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
         if any(0 <= top - fig_bottom <= 2 * (bottom - top) and left < fig_right and right > fig_left
                for fig_left, _, fig_right, fig_bottom in figures):
             layouts.append(Layout(det=box, text=text, type="text", kind=LayoutKind.TEXT))
+    layouts.extend(native_rich_layouts(page, bounds, [layout.det for layout in layouts], mono))
     return layouts
 
 

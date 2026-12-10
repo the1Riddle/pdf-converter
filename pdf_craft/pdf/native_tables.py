@@ -6,7 +6,7 @@ import re
 from doc_page_extractor.types import Layout, LayoutKind
 
 
-def table_layouts(elements, bounds):
+def table_layouts(elements, bounds, monospace=()):
     """Use a numbered caption or bold header as evidence of a table."""
     runs = [(el, bounds(el), "".join(el.itertext()).strip()) for el in elements]
     index = 0
@@ -14,7 +14,7 @@ def table_layouts(elements, bounds):
         element, _, text = runs[index]
         caption = re.match(r"^Table\s+[\w.-]+[.:]\s", text, re.I)
         first = index + 1 if caption else index
-        if first >= len(runs) or (not caption and element.find("b") is None):
+        if first >= len(runs) or (not caption and (element.find("b") is None or element.get("font") in monospace)):
             index += 1
             continue
         result = _read_table(runs, first, bool(caption))

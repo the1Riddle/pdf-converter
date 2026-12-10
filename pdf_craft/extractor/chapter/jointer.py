@@ -1,3 +1,4 @@
+from xml.etree import ElementTree
 import re
 from dataclasses import dataclass
 from typing import Generator, Iterable, cast
@@ -5,7 +6,8 @@ from typing import Generator, Iterable, cast
 from ...common import ASSET_TAGS, AssetRef
 from ...expression import ExpressionKind, ParsedItem, parse_latex_expressions
 from ...language import is_latin_letter
-from ...markdown.paragraph import parse_raw_markdown
+from ...markdown.paragraph import HTMLTag, parse_raw_markdown
+from ...markdown.paragraph.tags import HTML_A, HTML_CODE
 from ...pdf import TITLE_TAGS, PageLayout
 from .chapter import SourceAsset, SourceTextFragment, TextSource, InlineExpression, TextFlowItem
 from .content import Content, expand_text_in_content, first, last
@@ -317,7 +319,7 @@ class Jointer:
                             page_index=page_index,
                             source_order=self._sources.get((page_index, id(layout)), (layout.order, None))[0],
                             bbox=layout.det,
-                            content=_parse_block_content(layout.text),
+                            content=_parse_block_content(layout.text, layout.ref),
                             source=self._sources.get((page_index, id(layout)), (0, None))[1],
                         )
                     ],
@@ -348,6 +350,11 @@ class Jointer:
         if not isinstance(block1, SourceTextFragment) or not isinstance(block2, SourceTextFragment):
             return False
 
+        # A standalone, masked link commonly forms a contents or resources entry.
+        for fragment in (block1, block2):
+            if (len(fragment.content) == 1 and isinstance(fragment.content[0], HTMLTag)
+                    and fragment.content[0].definition.name == "a"):
+                return False
         return check_mergeable(block1.content, block2.content)
 
 
@@ -579,7 +586,22 @@ def normalize_source_projection(paragraph: TextFlowItem) -> None:
         _normalize_paragraph_content(paragraph, preserve_fragments=True)
 
 
-def _parse_block_content(text: str | None) -> Content:
+def _parse_block_content(text: str | None, ref: str | None = None) -> Content:
+    if ref == "native-code" and text:
+        return [HTMLTag(HTML_CODE, [("class", "pconv-listing")], [text])]
+    if ref == "native-links" and text:
+        line = ElementTree.fromstring(text)
+        content = [line.text] if line.text else []
+        for link in line:
+            label = link.text or ""
+            href = link.get("href", "")
+            if link.tag == "a" and re.match(r"^(?:https?://|#pconv-target-[1-9][0-9]*$)", href, re.I):
+                content.append(HTMLTag(HTML_A, [("href", href)], [label]))
+            else:
+                content.append(label)
+            if link.tail:
+                content.append(link.tail)
+        return content
     if not text:
         return []
 

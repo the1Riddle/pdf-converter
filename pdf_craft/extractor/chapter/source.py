@@ -62,6 +62,6 @@ def capture_sources(pages: list[Page]) -> dict[tuple[int, int], tuple[int, TextS
             for item in layouts:
                 sources[(page.index, id(item))] = (offset + item.order, TextSource(
                     stream, item.order, positions[id(item)], item.ref, item.text,
-                    tuple(deepcopy(_parse_block_content(item.text))),
+                    tuple(deepcopy(_parse_block_content(item.text, item.ref))),
                 ))
     return sources

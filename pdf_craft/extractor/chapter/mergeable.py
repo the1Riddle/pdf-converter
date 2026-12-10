@@ -82,6 +82,9 @@ def check_mergeable(
     content2: list[str | BlockMember | HTMLTag[BlockMember]],
 ) -> bool:
     # 从 content 中提取文本
+    if any(isinstance(item, HTMLTag) and item.definition.name == "code"
+           for item in [*content1[-1:], *content2[:1]]):
+        return False
     text1 = last(content1)
     text2 = first(content2)
 

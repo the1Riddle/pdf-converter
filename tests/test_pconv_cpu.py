@@ -85,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng-v4" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v5" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):
@@ -182,3 +182,54 @@ def test_heading_intro_bullets_and_following_paragraph(tmp_path):
             "Read a chapter and compare the examples.", "Review your notes"]
         assert blocks[0].get("class") == blocks[1].get("class") == "pdf-craft-list-intro"
         assert blocks[3].text == "Continue with the next chapter."
+
+
+def test_code_and_book_links_resolve_in_the_final_epub(tmp_path):
+    if missing_poppler() or not all(shutil.which(tool) for tool in ("tesseract", "pdftohtml")):
+        pytest.skip("requires system Poppler and Tesseract")
+    from posixpath import dirname, join
+    from reportlab.pdfgen.canvas import Canvas
+    from reportlab.lib.utils import ImageReader
+    source, output = tmp_path / "reference.pdf", tmp_path / "reference.epub"
+    page = Canvas(str(source), pagesize=(450, 560))
+    for y, label, target in [(490, "Start reading", "chapter"), (450, "Figure 1-1", "figure")]:
+        page.drawString(50, y, label)
+        page.linkRect("", target, (50, y-2, 50+page.stringWidth(label), y+13))
+    page.drawString(50, 410, "Project website")
+    page.linkURL("https://example.org/book?a=1&b=2", (50, 407, 145, 424))
+    page.drawString(50, 365, "Visit https://example.org/help.")
+    page.showPage()
+    page.bookmarkPage("chapter")
+    page.setFont("Helvetica-Bold", 22)
+    page.drawString(50, 495, "Chapter 1. Getting started")
+    page.setFont("Helvetica", 12)
+    page.drawString(50, 452, "Use this example to compare the two values.")
+    page.setFont("Courier", 12)
+    page.drawString(60, 411, "if x < 10:")
+    page.drawString(60, 394, '    print("A & B")')
+    page.showPage()
+    page.bookmarkPage("figure")
+    with Image.new("RGB", (100, 80), "red") as diagram:
+        page.drawImage(ImageReader(diagram), 50, 375, 140, 100)
+    page.drawString(50, 359, "Figure 1-1. The example diagram")
+    page.drawString(50, 300, "This diagram illustrates the example.")
+    page.save()
+
+    PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(source, output)
+    with ZipFile(output) as epub:
+        docs = {n: ET.fromstring(epub.read(n)) for n in epub.namelist() if n.startswith("OEBPS/Text/")}
+    links = {"".join(a.itertext()): (name, a.attrib["href"]) for name, root in docs.items()
+             for a in root.findall(".//{*}a[@href]")}
+    assert links["Project website"][1] == "https://example.org/book?a=1&b=2"
+    assert links["https://example.org/help"][1] == "https://example.org/help"
+    for label in ("Start reading", "Figure 1-1"):
+        source_name, href = links[label]
+        filename, anchor = href.split("#")
+        target = docs[join(dirname(source_name), filename) if filename else source_name].find(f".//*[@id='{anchor}']")
+        assert target is not None
+        if label == "Start reading":
+            assert target.text == "Chapter 1. Getting started"
+        else:
+            assert target.find(".//{*}img") is not None
+    assert [code.text for root in docs.values() for code in root.findall(".//{*}pre/{*}code")] == [
+        'if x < 10:\n    print("A & B")']

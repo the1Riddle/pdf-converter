@@ -164,6 +164,10 @@ def _convert_chapter_to_epub(
                 ref_id_to_number=ref_id_to_number,
             )
             if asset_element:
+                if float_markers is not None:
+                    elements.append(TextBlock(kind=TextKind.BODY, level=-1, content=[EpubHTMLTag(
+                        name="span", attributes=[("data-pconv-asset-page", str(layout.asset.page_index))],
+                    )]))
                 neighbor = chapter.flow_items[index + 1] if index + 1 < len(chapter.flow_items) else following
                 side = paired_side(layout.asset, neighbor)
                 if side and float_markers is not None:
@@ -213,6 +217,9 @@ def _append_text_flow_item(
                 list(iter_run_content(part)), inline_latex, ref_id_to_number,
             ))
             if content:
+                if float_markers is not None:
+                    for page in dict.fromkeys(fragment.page_index for fragment in part):
+                        content.append(EpubHTMLTag(name="span", attributes=[("data-pconv-page", str(page))]))
                 if (float_markers is not None and text_layout.role == "body"
                         and isinstance(content[0], str)
                         and BULLET_PREFIX.match(content[0] + ("x" if len(content) > 1 else ""))):
