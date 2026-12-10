@@ -121,6 +121,12 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
             page = document.find("page")
         except (OSError, RuntimeError, ElementTree.ParseError):
             return []
+    if page_index == 1 and page is not None and any(
+        (item.text or "").strip().casefold() in {"cover", "front cover"}
+        for item in document.findall(".//outline/item[@page='1']")
+    ):
+        # Cover artwork can combine several images, vector shapes and text.
+        return [Layout(det=(0, 0, *size), type="image", kind=LayoutKind.IMAGE, text=None)]
     if page is None or not any("".join(text.itertext()).strip() for text in page.findall("text")):
         return []
     width, height = size

@@ -23,6 +23,25 @@ _XHTML_NS = "http://www.w3.org/1999/xhtml"
 _EPUB_NS = "http://www.idpf.org/2007/ops"
 _MARKER_ATTRIBUTE = "data-pdf-craft-float"
 MARKER_CLASS = "pdf-craft-float-marker"
+_IMAGE_CSS = """
+div.alt-wrapper > img, div.asset > img, .pdf-craft-cover img {
+  display: block;
+  max-width: 100%;
+  max-height: 90vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  margin-left: auto;
+  margin-right: auto;
+}
+.pdf-craft-cover, .pdf-craft-cover p, #pconv-page-1.alt-wrapper {
+  margin: 0;
+  padding: 0;
+}
+.pdf-craft-cover img, #pconv-page-1.alt-wrapper > img {
+  max-height: calc(100vh - 2em);
+}
+"""
 _FLOAT_CSS = """
 
 /* A best-effort rendering of a small source-PDF side illustration.  EPUB
@@ -56,7 +75,7 @@ div.pdf-craft-side-pair {
   gap: 1em;
 }
 div.pdf-craft-side-pair.pair-end { flex-direction: row-reverse; }
-div.pdf-craft-side-pair > div { flex: 0 1 auto; max-width: 45%; }
+div.pdf-craft-side-pair > div { flex: 0 1 auto; min-width: 0; max-width: 45%; }
 div.pdf-craft-side-pair > div img { max-width: 100%; height: auto; }
 div.pdf-craft-side-pair > p { flex: 1; min-width: 0; }
 @media screen and (max-width: 35em) {
@@ -191,15 +210,24 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide], has
             if has_bullets and _group_bullets(root):
                 lists_changed = True
             applied += count
+        cover = documents.get("OEBPS/Text/cover.xhtml")
+        if cover is not None:
+            head = cover.find(f"{{{_XHTML_NS}}}head")
+            body = cover.find(f"{{{_XHTML_NS}}}body")
+            if head is not None and body is not None:
+                ElementTree.SubElement(head, f"{{{_XHTML_NS}}}link", {
+                    "rel": "stylesheet", "type": "text/css", "href": "../styles/style.css",
+                })
+                _append_class(body, "pdf-craft-cover")
         restore_book_links(documents)
         for filename, root in documents.items():
             replacements[filename] = ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
 
         if not replacements:
             return
-        if applied or lists_changed:
+        if applied or lists_changed or any(root.find(f".//{{{_XHTML_NS}}}img") is not None for root in documents.values()):
             style_name = "OEBPS/styles/style.css"
-            replacements[style_name] = source.read(style_name)
+            replacements[style_name] = source.read(style_name) + _IMAGE_CSS.encode("utf-8")
             if applied:
                 replacements[style_name] += _FLOAT_CSS.encode("utf-8")
             if lists_changed:

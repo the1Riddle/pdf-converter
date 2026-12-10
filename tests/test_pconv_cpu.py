@@ -85,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng-v6" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v7" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):
@@ -290,3 +290,24 @@ def test_precise_links_and_separate_chapter_openings(tmp_path):
         assert f"opening paragraph of chapter {number}." in "".join(docs[target].itertext())
     assert [a.text for a in docs[intro_name].findall(".//{*}a[@href='https://example.org/setup']")] == [
         "project setup", "guide"]
+
+
+def test_bookmarked_cover_keeps_the_full_page(tmp_path):
+    if not shutil.which("pdftohtml"):
+        pytest.skip("requires Poppler")
+    from reportlab.pdfgen.canvas import Canvas
+    from pdf_craft.pdf.tesseract import embedded_page_layouts
+
+    source = tmp_path / "cover.pdf"
+    page = Canvas(str(source), pagesize=(360, 480))
+    page.bookmarkPage("front")
+    page.addOutlineEntry("Front Cover", "front")
+    page.drawString(20, 400, "The cover title")
+    page.rect(0, 0, 360, 240, fill=1)
+    page.showPage()
+    page.drawString(20, 400, "First body page")
+    page.save()
+
+    cover = embedded_page_layouts(source, 1, (720, 960), None, None)
+    assert [(item.type, item.det) for item in cover] == [("image", (0, 0, 720, 960))]
+    assert not embedded_page_layouts(source, 2, (720, 960), None, None)
