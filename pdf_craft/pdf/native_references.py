@@ -1,14 +1,33 @@
 """Recover code spacing and PDF link labels from Poppler's positioned text."""
+from collections import defaultdict
 from statistics import median
 from xml.etree import ElementTree as ET
 import re
 
 from doc_page_extractor.types import Layout, LayoutKind
 
+from .code_listings import CodeLine, has_code_syntax, listing_layout, listing_ranges
+
 
 def monospace_fonts(page):
-    return {font.get("id") for font in page.findall("fontspec")
-            if re.search("mono|courier|consolas|menlo|inconsolata", font.get("family", ""), re.I)}
+    fixed = {font.get("id") for font in page.findall("fontspec")
+             if re.search("mono|courier|consolas|menlo|inconsolata", font.get("family", ""), re.I)}
+    samples = defaultdict(list)
+    for el in page.findall("text"):
+        font = el.get("font")
+        text = "".join(el.itertext())
+        width = int(el.get("width", 0))
+        if font not in fixed and width > 0 and len(text.strip()) >= 3:
+            samples[font].append((text, width))
+    for font, runs in samples.items():
+        # Poppler rounds each run's width to a whole pixel. Require one
+        # advance to explain differently sized runs, including a code line.
+        if len({len(text) for text, _ in runs}) < 3 or not any(has_code_syntax(text) for text, _ in runs):
+            continue
+        pitch = sum(width for _, width in runs) / sum(len(text) for text, _ in runs)
+        if all(abs(width - pitch * len(text)) <= 1 for text, width in runs):
+            fixed.add(font)
+    return fixed
 
 
 def annotated_ranges(path, page_index, size):
@@ -100,45 +119,45 @@ def native_rich_layouts(page, bounds, excluded, mono, ranges):
             lines.append([])
             continue
         # Poppler emits syntax colours and link spans as separate runs.
-        if not (lines and lines[-1] and abs(lines[-1][-1][1][1] - y) <= (bottom-y)*.25
-                and -(bottom-y)*.2 <= x-lines[-1][-1][1][2] <= (bottom-y)*1.5):
+        same_line = False
+        if lines and lines[-1]:
+            previous, (_, last_y, last_right, last_bottom) = lines[-1][-1]
+            height = max(bottom - y, last_bottom - last_y)
+            gap = x - last_right
+            # Font changes also change the top of the bounding box. Comparing
+            # vertical centers keeps inline code and the surrounding prose together.
+            aligned = abs((last_y + last_bottom) - (y + bottom)) <= height * .55
+            comment = (el.get("font") in mono and previous.get("font") in mono
+                       and "".join(el.itertext()).lstrip().startswith(("#", "//")))
+            max_gap = height * (10 if comment else 1.5)
+            same_line = aligned and -height * .2 <= gap <= max_gap
+        if not same_line:
             lines.append([])
         lines[-1].append((el, (x, y, right, bottom)))
-    code = []
-    def emit_code():
-        indent = min(box[0] for _, box, _ in code)
-        step = median(pitch for _, _, pitch in code)
-        parts = []
-        gaps = [b[1][1] - a[1][1] for a, b in zip(code, code[1:])]
-        spacing = median(gaps) if gaps else 1
-        previous = None
-        for text, box, _ in code:
-            if previous and box[1] - previous[1] > 1.65 * spacing:
-                parts.append("")
-            parts.append(" " * max(0, round((box[0]-indent)/step)) + text)
-            previous = box
-        return Layout(det=(indent, code[0][1][1], max(box[2] for _, box, _ in code), code[-1][1][3]),
-                      type="native-code", kind=LayoutKind.TEXT, text="\n".join(parts))
-
-    for line in [*lines, []]:
-        is_code = line and all(el.get("font") in mono for el, _ in line)
-        if code and (not is_code or not 0 < line[0][1][1]-code[-1][1][1] <= 3*(code[-1][1][3]-code[-1][1][1])):
-            yield emit_code()
-            code.clear()
-        if not line:
+    measured = [_measure_line(line, mono) if line else None for line in lines]
+    covered = set()
+    for start, stop in listing_ranges(measured):
+        yield listing_layout(measured[start:stop])
+        covered.update(range(start, stop))
+    for index, line in enumerate(lines):
+        if not line or index in covered:
             continue
-        box = (line[0][1][0], min(b[1] for _, b in line), line[-1][1][2], max(b[3] for _, b in line))
-        if is_code:
-            pieces = []
-            pitches = [(b[2]-b[0])/len(t) for el, b in line if (t := "".join(el.itertext())) and b[2] > b[0]]
-            pitch = max(1, median(pitches)) if pitches else 1
-            last = box[0]
-            for el, b in line:
-                pieces.append(" " * max(0, round((b[0]-last)/pitch)) + "".join(el.itertext()))
-                last = b[2]
-            code.append(("".join(pieces), box, pitch))
-        elif any(el.find(".//a") is not None or re.search(r"(?:https?://|www\.)", "".join(el.itertext()), re.I)
-                 for el, _ in line) or any(box[1] <= y <= box[3] and left < box[2] and right > box[0]
-                                          for left, y, right, _, _ in ranges):
+        box = measured[index].box
+        if any(el.find(".//a") is not None or re.search(r"(?:https?://|www\.)", "".join(el.itertext()), re.I)
+               for el, _ in line) or any(box[1] <= y <= box[3] and left < box[2] and right > box[0]
+                                         for left, y, right, _, _ in ranges):
             yield Layout(det=box, type="native-links", kind=LayoutKind.TEXT,
                          text=linked_line(line, ranges, box))
+
+
+def _measure_line(line, mono):
+    runs = [("".join(el.itertext()), b) for el, b in line]
+    box = (line[0][1][0], min(b[1] for _, b in line), line[-1][1][2], max(b[3] for _, b in line))
+    pitches = [(b[2] - b[0]) / len(text) for text, b in runs if text and b[2] > b[0]]
+    pitch = max(1, median(pitches)) if pitches else 1
+    pieces = []
+    last = box[0]
+    for text, b in runs:
+        pieces.append(" " * max(0, round((b[0] - last) / pitch)) + text)
+        last = b[2]
+    return CodeLine("".join(pieces), box, pitch, all(el.get("font") in mono for el, _ in line))

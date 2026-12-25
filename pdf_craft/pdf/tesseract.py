@@ -1,7 +1,8 @@
 """English CPU OCR using Tesseract's word boxes in rendered page pixels."""
 from collections import Counter
 import csv
-from itertools import groupby
+from itertools import chain, groupby
+from statistics import median
 from pathlib import Path
 import re
 import subprocess
@@ -14,6 +15,7 @@ from doc_page_extractor.types import Layout, LayoutKind, OCRPageResult
 from ..metering import check_aborted
 from ..runtime import run_subprocess_sync
 from ..bullets import BULLET_PREFIX
+from .code_listings import CodeLine, listing_layout, listing_ranges
 from .native_bullets import bullet_layouts
 from .native_references import annotated_ranges, monospace_fonts, native_rich_layouts
 from .native_tables import table_layouts
@@ -32,12 +34,36 @@ def check_tesseract():
 
 
 def paragraph_layouts(stream):
-    return _paragraphs(_word_rows(stream))
+    return _ocr_layouts(_word_rows(stream))
 
 
 def _word_rows(stream):
     rows = csv.DictReader(stream, delimiter="\t", quoting=csv.QUOTE_NONE)
     return (row for row in rows if row["level"] == "5" and row["text"].strip())
+
+
+def _ocr_layouts(words):
+    # A listing can span several Tesseract paragraphs in the same text block.
+    for _, block in groupby(words, lambda row: row["block_num"]):
+        rows = [list(group) for _, group in groupby(block, lambda row: (row["par_num"], row["line_num"]))]
+        lines = []
+        for tokens in rows:
+            left = min(int(t["left"]) for t in tokens)
+            top = min(int(t["top"]) for t in tokens)
+            right = max(int(t["left"]) + int(t["width"]) for t in tokens)
+            bottom = max(int(t["top"]) + int(t["height"]) for t in tokens)
+            # Ink boxes omit glyph side bearings. The distance between word
+            # starts includes those bearings and the separating space.
+            advances = [(int(b["left"]) - int(a["left"])) / (len(a["text"]) + 1)
+                        for a, b in zip(tokens, tokens[1:])]
+            pitch = median(advances or [int(tokens[0]["width"]) / len(tokens[0]["text"])])
+            lines.append(CodeLine(" ".join(t["text"] for t in tokens), (left, top, right, bottom), pitch))
+        cursor = 0
+        for start, stop in listing_ranges(lines):
+            yield from _paragraphs(chain.from_iterable(rows[cursor:start]))
+            yield listing_layout(lines[start:stop])
+            cursor = stop
+        yield from _paragraphs(chain.from_iterable(rows[cursor:]))
 
 
 def _paragraphs(words):
@@ -228,7 +254,7 @@ def recognize_page(image, context, native_layouts=()):
             raise RuntimeError(f"Tesseract failed: {stderr.strip()}")
     with (directory / "page.tsv").open(encoding="utf-8", newline="") as stream:
         scanned_tables, remaining = grid_layouts(grids, _word_rows(stream))
-        layouts = list(_paragraphs(remaining))
+        layouts = list(_ocr_layouts(remaining))
     # Insert figures before the next lower text block in their column, keeping
     # Tesseract's ordering of text blocks intact for multi-column documents.
     for layout in sorted([*native_layouts, *scanned_tables], key=lambda item: (item.det[1], item.det[0])):

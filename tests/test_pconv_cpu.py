@@ -85,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng-v7" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v8" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):
@@ -311,3 +311,67 @@ def test_bookmarked_cover_keeps_the_full_page(tmp_path):
     cover = embedded_page_layouts(source, 1, (720, 960), None, None)
     assert [(item.type, item.det) for item in cover] == [("image", (0, 0, 720, 960))]
     assert not embedded_page_layouts(source, 2, (720, 960), None, None)
+
+
+def test_code_across_different_book_layouts(tmp_path):
+    if missing_poppler() or not all(shutil.which(tool) for tool in ("tesseract", "pdftohtml")):
+        pytest.skip("requires system Poppler and Tesseract")
+    from reportlab.pdfgen.canvas import Canvas
+
+    source, output = tmp_path / "layouts.pdf", tmp_path / "layouts.epub"
+    page = Canvas(str(source), pagesize=(460, 550))
+    page.setFont("Times-Roman", 12)
+    page.drawString(50, 502, "The first example computes a total.")
+    page.drawString(60, 450, "def total(items):")
+    page.drawString(60, 432, "    return sum(items)")
+    page.drawString(50, 375, "The next paragraph explains the result.")
+    page.showPage()
+    page.setFont("Helvetica", 12)
+    page.drawString(45, 502, "A second publisher uses colored keywords.")
+    for y, prefix, suffix in [(450, "const ", "answer = read();"), (432, "", "save(answer);")]:
+        page.setFont("Helvetica-Bold", 12)
+        page.setFillColorRGB(.5, 0, .2)
+        page.drawString(60, y, prefix)
+        x = 60 + page.stringWidth(prefix)
+        page.setFillColorRGB(0, 0, 0)
+        page.setFont("Helvetica", 12)
+        page.drawString(x, y, suffix)
+    page.drawString(45, 375, "One isolated formula follows.")
+    page.drawString(60, 345, "rate = distance / time")
+    page.save()
+
+    PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(source, output)
+    with ZipFile(output) as epub:
+        docs = [ET.fromstring(epub.read(n)) for n in epub.namelist() if n.startswith("OEBPS/Text/")]
+    blocks = [code.text for root in docs for code in root.findall(".//{*}pre/{*}code")]
+    assert blocks == ["def total(items):\n    return sum(items)", "const answer = read();\nsave(answer);"]
+    assert any("isolated formula" in "".join(root.itertext()) for root in docs)
+
+
+def test_ocr_code_uses_line_geometry_and_preserves_prose():
+    header = "level\tblock_num\tpar_num\tline_num\tleft\ttop\twidth\theight\ttext"
+    rows = [header]
+    for i, (x, text) in enumerate([(10, "Ordinary prose."), (10, "def twice(x):"),
+                                   (42, "return x * 2"), (10, "The answer follows.")]):
+        rows.append(f"5\t1\t{i + 1}\t1\t{x}\t{10 + i * 16}\t{8 * len(text)}\t14\t{text}")
+    layouts = list(paragraph_layouts(rows))
+    assert [(l.type, l.text) for l in layouts] == [
+        ("text", "Ordinary prose."), ("native-code", "def twice(x):\n    return x * 2"),
+        ("text", "The answer follows.")]
+
+
+def test_unfamiliar_fixed_pitch_font_and_trailing_comment():
+    from pdf_craft.pdf.native_references import monospace_fonts, native_rich_layouts
+
+    page = ET.Element("page")
+    ET.SubElement(page, "fontspec", id="0", family="XYZABC+SFTT1000")
+    for text, x, y in [("def count(x):", 10, 10), ("if x:", 42, 28),
+                       ("# check input", 140, 28), ("return x", 74, 46)]:
+        ET.SubElement(page, "text", font="0", left=str(x), top=str(y), width=str(8 * len(text))).text = text
+    def bounds(el):
+        x, y = int(el.get("left")), int(el.get("top"))
+        return x, y, x + int(el.get("width")), y + 16
+    fonts = monospace_fonts(page)
+    assert fonts == {"0"}
+    listing, = native_rich_layouts(page, bounds, [], fonts, [])
+    assert listing.text == "def count(x):\n    if x:       # check input\n        return x"
