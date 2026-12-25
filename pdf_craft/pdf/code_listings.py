@@ -34,6 +34,31 @@ class CodeLine:
     monospace: bool = False
 
 
+def _overlaps_column(a, b, tolerance):
+    return a[0] <= b[2] + tolerance and b[0] <= a[2] + tolerance
+
+
+def _continues_listing(lines, start, index):
+    line = lines[index]
+    previous = lines[index - 1]
+    height = max(1, previous.box[3] - previous.box[1])
+    if not 0 < line.box[1] - previous.box[1] <= 3 * height:
+        return False
+    if _overlaps_column(previous.box, line.box, height):
+        return True
+    if not (previous.monospace and line.monospace):
+        return False
+    if abs(line.box[0] - lines[start].box[0]) <= 8 * height:
+        return True
+    # A deeply indented line can be disjoint from its predecessor. Check
+    # whether the following line extends back across both of them.
+    following = lines[index + 1] if index + 1 < len(lines) else None
+    return (following is not None and following.monospace
+            and 0 < following.box[1] - line.box[1] <= 1.75 * height
+            and _overlaps_column(following.box, previous.box, height)
+            and _overlaps_column(following.box, line.box, height))
+
+
 def listing_ranges(lines):
     """Yield half-open ranges with font evidence or multiple lines of syntax."""
     start = None
@@ -43,16 +68,10 @@ def listing_ranges(lines):
         text = line.text.strip() if line else ""
         syntax = has_code_syntax(text)
         candidate = line is not None and (line.monospace or syntax or _CONTINUATION.fullmatch(text))
-        if start is not None:
-            previous = lines[index - 1].box
-            height = max(1, previous[3] - previous[1])
-            nearby = candidate and (0 < line.box[1] - previous[1] <= 3 * height
-                                    and line.box[0] <= previous[2] + height
-                                    and previous[0] <= line.box[2] + height)
-            if not nearby:
-                if mono or strong >= 2:
-                    yield start, index
-                start, strong, mono = None, 0, False
+        if start is not None and (not candidate or not _continues_listing(lines, start, index)):
+            if mono or strong >= 2:
+                yield start, index
+            start, strong, mono = None, 0, False
         if candidate:
             if start is None:
                 start = index

@@ -115,6 +115,8 @@ def native_rich_layouts(page, bounds, excluded, mono, ranges):
     lines = []
     for el in page.findall("text"):
         x, y, right, bottom = bounds(el)
+        if el.get("font") in mono and not "".join(el.itertext()).strip():
+            continue
         if any(max(x, a) < min(right, c) and max(y, b) < min(bottom, d) for a, b, c, d in excluded):
             lines.append([])
             continue
@@ -127,13 +129,20 @@ def native_rich_layouts(page, bounds, excluded, mono, ranges):
             # Font changes also change the top of the bounding box. Comparing
             # vertical centers keeps inline code and the surrounding prose together.
             aligned = abs((last_y + last_bottom) - (y + bottom)) <= height * .55
-            comment = (el.get("font") in mono and previous.get("font") in mono
-                       and "".join(el.itertext()).lstrip().startswith(("#", "//")))
-            max_gap = height * (10 if comment else 1.5)
-            same_line = aligned and -height * .2 <= gap <= max_gap
+            same_line = aligned and -height * .2 <= gap <= height * 1.5
+            if aligned and previous.get("font") in mono and el.get("font") in mono:
+                # A justified listing can spread a tag and its attributes
+                # across the entire measure, even emit them right-to-left.
+                left_run, right_run = sorted((previous, el), key=lambda run: bounds(run)[0])
+                preceding = "".join(left_run.itertext())
+                following = "".join(right_run.itertext()).lstrip()
+                same_line |= (preceding[-1:].isspace() or following.startswith(("#", "//"))
+                              or abs(bounds(right_run)[0] - bounds(left_run)[2]) <= height * 1.5)
         if not same_line:
             lines.append([])
         lines[-1].append((el, (x, y, right, bottom)))
+    for line in lines:
+        line.sort(key=lambda run: run[1][0])
     measured = [_measure_line(line, mono) if line else None for line in lines]
     covered = set()
     for start, stop in listing_ranges(measured):

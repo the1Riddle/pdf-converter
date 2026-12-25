@@ -56,7 +56,8 @@ def project_adopted(chapters: Path, evidence: Path, destination: Path, printed_p
                     value = by_position.get(position)
                     if value is not None:
                         text, heading = value
-                        layout.set('ref', 'title' if heading else 'text')
+                        if not heading or layout.get('ref') not in ('native-chapter', 'native-subheading'):
+                            layout.set('ref', 'title' if heading else 'text')
                         layout.text = text
                     elif layout.get('det') not in assets:
                         layout.set('ref', 'ignored')

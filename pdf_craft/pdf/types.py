@@ -98,7 +98,9 @@ def _decode_layout(element: Element, order: int) -> PageLayout:
     if len(det_list) != 4:
         raise ValueError(f"det must have 4 values, got {len(det_list)}")
     det = (det_list[0], det_list[1], det_list[2], det_list[3])
-    text = element.text.strip() if element.text else ""
+    text = element.text or ""
+    if ref != "native-code":
+        text = text.strip()
     hash_value = element.get("hash")
     return PageLayout(
         ref=ref,

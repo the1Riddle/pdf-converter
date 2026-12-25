@@ -117,10 +117,15 @@ async def _do_analyse_toc(
     ref2level = {key: level for key, level in ref2level.items() if key[0] not in excluded}
     # Printed directories often omit the word "Chapter" from their entries.
     # Keep explicit opening markers even when a directory text match misses.
-    ref2level.update(await IO_DOMAIN.run(lambda: {
-        (page.index, layout.order): 0 for page in pages.read() if page.index not in excluded
-        for layout in page.body_layouts if layout.ref == "native-chapter"
-    }))
+    openings = await IO_DOMAIN.run(lambda: {
+        (page.index, layout.order): layout.ref for page in pages.read() if page.index not in excluded
+        for layout in page.body_layouts if layout.ref in ("native-chapter", "native-subheading")
+    })
+    for key, ref in openings.items():
+        if ref == "native-chapter":
+            ref2level[key] = 0
+        else:
+            ref2level.pop(key, None)
     return TocInfo(
         content=_structure_toc_by_levels(ref2level),
         page_indexes=toc_page_indexes,

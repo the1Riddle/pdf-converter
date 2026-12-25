@@ -15,10 +15,12 @@ from doc_page_extractor.types import Layout, LayoutKind, OCRPageResult
 from ..metering import check_aborted
 from ..runtime import run_subprocess_sync
 from ..bullets import BULLET_PREFIX
+from .bookmark_headings import bookmark_headings
 from .code_listings import CodeLine, listing_layout, listing_ranges
 from .native_bullets import bullet_layouts
 from .native_references import annotated_ranges, monospace_fonts, native_rich_layouts
 from .native_tables import table_layouts
+from .poppler import PopplerDocument
 from .ruled_tables import grid_layouts, ruled_grids
 from PIL import ImageDraw
 
@@ -153,7 +155,7 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
     ):
         # Cover artwork can combine several images, vector shapes and text.
         return [Layout(det=(0, 0, *size), type="image", kind=LayoutKind.IMAGE, text=None)]
-    if page is None or not any("".join(text.itertext()).strip() for text in page.findall("text")):
+    if page is None:
         return []
     width, height = size
     pw, ph = int(page.attrib["width"]), int(page.attrib["height"])
@@ -174,6 +176,15 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
 
     layouts = list(figures.values())
     text_elements = page.findall("text")
+    if not any("".join(el.itertext()).strip() for el in text_elements):
+        # Many publishers bookmark the cover under the book title. Keep
+        # full-page scans eligible for OCR elsewhere.
+        root_title = document.find("./outline/item[@page='1']")
+        if page_index == 1 and not layouts and page.find("image") is not None and root_title is not None:
+            title = PopplerDocument(pdf_path, poppler_path, aborted).info.get("Title", "").strip()
+            if title and title.casefold() == (root_title.text or "").strip().casefold():
+                return [Layout(det=(0, 0, *size), type="image", kind=LayoutKind.IMAGE, text=None)]
+        return layouts
     mono = monospace_fonts(page)
     tables = list(table_layouts(text_elements, bounds, mono))
     layouts.extend(tables)
@@ -186,9 +197,16 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
     body_size = usage.most_common(1)[0][0]
     outline = [" ".join((item.text or "").split())
                for item in document.findall(f".//outline/item[@page='{page_index}']")]
-    chapter, claimed = chapter_opening(text_elements, outline, bounds, sizes, body_size, height)
-    if chapter:
-        layouts.append(chapter)
+    families = {font.get("id"): font.get("family", "") for font in page.findall("fontspec")}
+    claimed = set()
+    for heading, elements in bookmark_headings(text_elements, outline, bounds, sizes, families, body_size):
+        layouts.append(heading)
+        claimed.update(elements)
+    if not claimed:
+        chapter, elements = chapter_opening(text_elements, outline, bounds, sizes, body_size, height)
+        if chapter:
+            layouts.append(chapter)
+            claimed.update(elements)
     for element in text_elements:
         if element in claimed:
             continue

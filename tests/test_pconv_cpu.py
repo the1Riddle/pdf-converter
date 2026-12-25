@@ -85,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng-v8" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v9" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):
@@ -375,3 +375,85 @@ def test_unfamiliar_fixed_pitch_font_and_trailing_comment():
     assert fonts == {"0"}
     listing, = native_rich_layouts(page, bounds, [], fonts, [])
     assert listing.text == "def count(x):\n    if x:       # check input\n        return x"
+
+
+def test_bookmark_wrapped_title_and_screenshot_only_page(tmp_path):
+    if not all(shutil.which(tool) for tool in ("pdftohtml", "pdftoppm", "pdfinfo", "tesseract")):
+        pytest.skip("requires system Poppler and Tesseract")
+    from io import BytesIO
+    from posixpath import dirname, join, normpath
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+
+    source, output = tmp_path / "editor.pdf", tmp_path / "editor.epub"
+    pdf = Canvas(str(source), pagesize=(400, 540))
+    pdf.bookmarkPage("lesson")
+    pdf.addOutlineEntry("Configuring the editor", "lesson")
+    pdf.setFont("Helvetica", 24)
+    pdf.drawString(40, 470, "Con guring")
+    pdf.drawString(40, 443, "the editor")
+    pdf.setFont("Helvetica-Bold", 13)
+    pdf.drawString(40, 420, "INSTALLATION")
+    pdf.setFont("Helvetica", 11)
+    pdf.drawString(40, 386, "This paragraph explains how the editor displays the document.")
+    pdf.showPage()
+    for y, color in [(320, "navy"), (170, "green")]:
+        with Image.new("RGB", (80, 40), color) as image:
+            pdf.drawImage(ImageReader(image), 40, y, width=280, height=140)
+    pdf.save()
+
+    PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(source, output)
+    with ZipFile(output) as epub:
+        nav = ET.fromstring(epub.read("OEBPS/nav.xhtml"))
+        href, = [a.get("href") for a in nav.findall(".//{*}a") if a.text == "Configuring the editor"]
+        path = normpath(join("OEBPS", href.split("#")[0]))
+        body = ET.fromstring(epub.read(path)).find("{*}body")
+        headings = [e.text for e in body if e.tag.split("}")[-1] in {"h1", "h2", "h3", "h4", "h5", "h6"}]
+        assert headings == ["Configuring the editor", "INSTALLATION"]
+        colors = []
+        for item in body.findall(".//{*}img"):
+            image_path = normpath(join(dirname(path), item.get("src")))
+            with Image.open(BytesIO(epub.read(image_path))) as img:
+                colors.append(img.convert("RGB").getpixel((img.width // 2, img.height // 2)))
+        assert colors == [(0, 0, 128), (0, 128, 0)]
+
+
+def test_reordered_tag_attributes_and_indentation_survive_cache():
+    from pdf_craft.pdf.native_references import native_rich_layouts
+    from pdf_craft.pdf.types import _decode_layout
+
+    page = ET.Element("page")
+    for x, y, text in [(240, 10, 'name="save">'), (26, 10, "<button "),
+                       (10, 30, "</button>")]:
+        ET.SubElement(page, "text", x=str(x), y=str(y), font="mono").text = text
+
+    def bounds(el):
+        x, y = int(el.get("x")), int(el.get("y"))
+        return x, y, x + len(el.text) * 8, y + 16
+
+    layout, = native_rich_layouts(page, bounds, [], {"mono"}, [])
+    cached = ET.Element("layout", ref=layout.type)
+    cached.text = layout.text
+    assert _decode_layout(cached, 0).text == '  <button' + ' ' * 20 + 'name="save">\n</button>'
+
+
+def test_book_title_bookmark_on_full_page_illustration(tmp_path):
+    if not all(shutil.which(tool) for tool in ("pdftohtml", "pdfinfo")):
+        pytest.skip("requires system Poppler")
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen.canvas import Canvas
+    from pdf_craft.pdf.tesseract import embedded_page_layouts
+
+    source = tmp_path / "illustrated.pdf"
+    pdf = Canvas(str(source), pagesize=(300, 420))
+    pdf.setTitle("A Book of Pictures")
+    with Image.new("RGB", (80, 110), "navy") as image:
+        for name, title in [("cover", "A Book of Pictures"), ("scan", "Second page")]:
+            pdf.bookmarkPage(name)
+            pdf.addOutlineEntry(title, name)
+            pdf.drawImage(ImageReader(image), 0, 0, width=300, height=420)
+            pdf.showPage()
+    pdf.save()
+    cover, = embedded_page_layouts(source, 1, (600, 840), None, None)
+    assert (cover.type, cover.det) == ("image", (0, 0, 600, 840))
+    assert embedded_page_layouts(source, 2, (600, 840), None, None) == []
