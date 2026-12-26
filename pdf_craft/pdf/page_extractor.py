@@ -260,7 +260,7 @@ class PageExtractorNode:
         """Own pass boundaries; upstream still performs each local recognition."""
         if isinstance(self._ocr, TesseractOCRConfig):
             from .tesseract import recognize_page
-            yield image, recognize_page(image, context, native_layouts)
+            yield image, recognize_page(image, context, native_layouts, self._ocr.language)
             return
         from doc_page_extractor.redacter import background_color, redact, clip_layouts_to_unmasked_area
         from doc_page_extractor.structure import build_structured_page

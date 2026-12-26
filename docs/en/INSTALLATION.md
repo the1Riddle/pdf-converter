@@ -32,7 +32,7 @@ To use a vision-capable chat model for page OCR, run `pconv init --provider PROV
 
 ### Run pconv locally on CPU
 
-Use the base package and the system Tesseract executable for English scans. On Debian/Ubuntu, install the system packages with:
+Use the base package and the system Tesseract executable for scanned text. On Debian/Ubuntu, install the system packages with:
 
 ```bash
 sudo apt-get install poppler-utils libpoppler-glib8 tesseract-ocr tesseract-ocr-eng
@@ -46,7 +46,16 @@ pconv init --local --device cpu
 pconv scan.pdf book.epub
 ```
 
-Setup checks that `tesseract --list-langs` includes `eng`. Conversions use the saved device, work offline, and require neither a GPU nor PyTorch. The CPU engine preserves recognized bullet items as EPUB lists. Wrapped lines can continue within an item, and the heading and introductory paragraph stay separate. EPUB readers reflow line lengths and list indentation to fit the screen. For multi-column scans, review the EPUB for page numbers or split words interrupting a paragraph. When Poppler’s `pdftohtml` is available, CPU mode also preserves embedded raster illustrations on pages with a text layer and recognizes nearby numbered English figure captions and prominent bold headings. CPU mode reconstructs tables from aligned PDF text with a numbered caption or bold header. On scans it can infer cells from complete rectangular grid lines. Complex spans and faint or missing rules can lose structure. A small illustration aligned beside a paragraph can share a row with it in the EPUB; narrow readers can stack the pair. Vector-only diagrams, original typography, and equations can lose formatting.
+English is the default. For mixed English and Arabic on Debian/Ubuntu, install the Arabic pack and save the language selection:
+
+```bash
+sudo apt-get install tesseract-ocr-ara
+pconv init --local --device cpu --ocr-lang eng+ara
+```
+
+Use `--ocr-lang ara` for Arabic alone. Setup checks the requested packs against `tesseract --list-langs`. On scans, CPU mode recognizes a printed “Chapter 1” or Roman-numeral chapter marker followed by a display title. It uses the composed page pixels to capture framed illustrations and diagrams, including Arabic lettering within the artwork. Running text is searchable. Small Arabic labels and transliterations can require review. When bilingual OCR mixes scripts in a dense grid of isolated, low-confidence symbols, the converter keeps the scanned grid as an illustration.
+
+Conversions use the saved device, work offline, and require neither a GPU nor PyTorch. The CPU engine preserves recognized bullet items as EPUB lists. Wrapped lines can continue within an item, and the heading and introductory paragraph stay separate. EPUB readers reflow line lengths and list indentation to fit the screen. For multi-column scans, review the EPUB for page numbers or split words interrupting a paragraph. When Poppler’s `pdftohtml` is available, CPU mode also preserves embedded raster illustrations on pages with a text layer and recognizes nearby numbered English figure captions and prominent bold headings. CPU mode reconstructs tables from aligned PDF text with a numbered caption or bold header. On scans it can infer cells from complete rectangular grid lines. Complex spans and faint or missing rules can lose structure. A small illustration aligned beside a paragraph can share a row with it in the EPUB; narrow readers can stack the pair. Vector-only diagrams, original typography, and equations can lose formatting.
 
 On PDFs with selectable text, CPU mode recognizes code using font information, character spacing, and groups of lines with programming syntax. It preserves line breaks and reconstructs indentation from the printed positions. On scans it can also recognize a listing from successive OCR lines. OCR errors can affect punctuation and indentation. It uses the PDF’s clickable area to keep surrounding prose outside a link. A standalone chapter number and its display title can form one EPUB chapter opening, including titles split across lines. It keeps the visible label on supported PDF links, maps internal page destinations into the EPUB, and makes printed web addresses clickable. Numbered chapter and figure references can also link to a uniquely identified heading or illustration. On image-only scans, recognition depends on the visible text, so a hidden URL behind a label cannot be recovered from the pixels alone.
 

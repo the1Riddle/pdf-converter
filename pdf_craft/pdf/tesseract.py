@@ -1,4 +1,4 @@
-"""English CPU OCR using Tesseract's word boxes in rendered page pixels."""
+"""CPU OCR using Tesseract's word boxes in rendered page pixels."""
 from collections import Counter
 import csv
 from itertools import chain, groupby
@@ -20,19 +20,21 @@ from .code_listings import CodeLine, listing_layout, listing_ranges
 from .native_bullets import bullet_layouts
 from .native_references import annotated_ranges, monospace_fonts, native_rich_layouts
 from .native_tables import table_layouts
+from .scanned_layout import scan_chapter, scanned_figures
 from .poppler import PopplerDocument
 from .ruled_tables import grid_layouts, ruled_grids
 from PIL import ImageDraw
 
 
-def check_tesseract():
+def check_tesseract(language="eng"):
     try:
         result = subprocess.run(["tesseract", "--list-langs"], capture_output=True,
                                 text=True, encoding="utf-8", check=True)
     except (OSError, subprocess.CalledProcessError) as error:
-        raise ValueError("Install Tesseract OCR and its English language data, then rerun setup.") from error
-    if "eng" not in result.stdout.splitlines():
-        raise ValueError("Install the English Tesseract language pack (eng.traineddata).")
+        raise ValueError("Install Tesseract OCR and its language data, then rerun setup.") from error
+    for lang in language.split("+"):
+        if lang not in result.stdout.splitlines():
+            raise ValueError(f"Install the Tesseract language pack {lang}.traineddata and rerun setup.")
 
 
 def paragraph_layouts(stream):
@@ -137,7 +139,7 @@ def chapter_opening(elements, outline, bounds, sizes, body_size, height):
                   type="native-chapter", kind=LayoutKind.TITLE), claimed
 
 
-def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
+def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted, rendered=None):
     """Locate embedded figures, captions and prominent headings in rendered coordinates."""
     command = str(poppler_path / "pdftohtml") if poppler_path else "pdftohtml"
     with TemporaryDirectory(prefix="pconv-figures-") as directory:
@@ -166,12 +168,15 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
         return (max(0, round(x * width / pw)), max(0, round(y * height / ph)),
                 min(width, round((x + w) * width / pw)), min(height, round((y + h) * height / ph)))
 
+    scan = False
     figures = {}
     for element in page.findall("image"):
         box = bounds(element)
         left, top, right, bottom = box
         # Leave page-sized scans to OCR, including scans with an invisible text layer.
-        if min(right - left, bottom - top) >= 16 and (right - left) * (bottom - top) <= width * height * 0.8:
+        if (right - left) * (bottom - top) > width * height * 0.8:
+            scan = True
+        elif min(right - left, bottom - top) >= 16:
             figures[box] = Layout(det=box, text=None, type="image", kind=LayoutKind.IMAGE)
 
     layouts = list(figures.values())
@@ -184,6 +189,15 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
             title = PopplerDocument(pdf_path, poppler_path, aborted).info.get("Title", "").strip()
             if title and title.casefold() == (root_title.text or "").strip().casefold():
                 return [Layout(det=(0, 0, *size), type="image", kind=LayoutKind.IMAGE, text=None)]
+        if scan and rendered is not None:
+            # A full-bleed color cover may store the background, lettering and
+            # central panel in different layers. Preserve their composition.
+            if page_index == 1 and rendered.mode == "RGB":
+                corners = [rendered.getpixel((x, y)) for x in (0, width - 1) for y in (0, height - 1)]
+                if all(max(c) - min(c) > 40 for c in corners):
+                    return [Layout(det=(0, 0, *size), type="image", kind=LayoutKind.IMAGE, text=None)]
+            grids = ruled_grids(rendered, [item.det for item in layouts])
+            return scanned_figures(rendered, layouts, grids)
         return layouts
     mono = monospace_fonts(page)
     tables = list(table_layouts(text_elements, bounds, mono))
@@ -235,7 +249,7 @@ def embedded_page_layouts(pdf_path, page_index, size, poppler_path, aborted):
     return layouts
 
 
-def recognize_page(image, context, native_layouts=()):
+def recognize_page(image, context, native_layouts=(), language="eng"):
     check_aborted(context.check_aborted)
     directory = Path(context.output_dir_path)
     source = directory / "page.png"
@@ -254,7 +268,7 @@ def recognize_page(image, context, native_layouts=()):
             text_image.save(source)
     else:
         image.save(source)
-    with subprocess.Popen(["tesseract", str(source), str(directory / "page"), "-l", "eng", "tsv"],
+    with subprocess.Popen(["tesseract", str(source), str(directory / "page"), "-l", language, "tsv"],
                           stderr=subprocess.PIPE, encoding="utf-8", errors="replace") as process:
         try:
             while True:
@@ -271,7 +285,13 @@ def recognize_page(image, context, native_layouts=()):
         if process.returncode:
             raise RuntimeError(f"Tesseract failed: {stderr.strip()}")
     with (directory / "page.tsv").open(encoding="utf-8", newline="") as stream:
-        scanned_tables, remaining = grid_layouts(grids, _word_rows(stream))
+        scanned_tables, remaining = grid_layouts(
+            grids, _word_rows(stream), arabic_scan_size=image.size if "ara" in language.split("+") else None,
+        )
+        if not any(item.type == "native-chapter" for item in native_layouts):
+            chapter, remaining = scan_chapter(remaining, image.size)
+            if chapter:
+                native_layouts = [*native_layouts, chapter]
         layouts = list(_ocr_layouts(remaining))
     # Insert figures before the next lower text block in their column, keeping
     # Tesseract's ordering of text blocks intact for multi-column documents.

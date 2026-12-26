@@ -73,14 +73,18 @@ def resolve_local_device(requested):
     return runtime
 
 
-def initialize(local, provider, model, device="auto"):
+def initialize(local, provider, model, device="auto", ocr_lang=None):
     setup_poppler()
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if local and device == "cpu":
         from pdf_craft.pdf.tesseract import check_tesseract
-        check_tesseract()
+        from pdf_craft import TesseractOCRConfig
+        cpu = TesseractOCRConfig("eng" if ocr_lang is None else ocr_lang)
+        check_tesseract(cpu.language)
         config = {"backend": "local", "engine": "tesseract", "device": "cpu"}
+        if ocr_lang:
+            config["ocr_language"] = cpu.language
     elif local:
         from pdf_craft import DeepSeekOCRLocalConfig, PDFCraft
         device = resolve_local_device(device)
@@ -145,8 +149,8 @@ def _convert_pdf(source, output, config, path):
         from pdf_craft.pdf.tesseract import check_tesseract
         if config.get("engine") != "tesseract":
             raise ValueError("Invalid CPU OCR engine. Rerun pconv init --local --device cpu.")
-        check_tesseract()
-        ocr = TesseractOCRConfig()
+        ocr = TesseractOCRConfig(config.get("ocr_language", "eng"))
+        check_tesseract(ocr.language)
     elif provider == "local":
         if config.get("engine", "deepseek-ocr") != "deepseek-ocr":
             raise ValueError("Unknown local OCR engine. Rerun pconv init --local.")
@@ -185,14 +189,17 @@ def main(argv=None):
             backend.add_argument("--provider", choices=PROVIDERS, default="deepseek")
             backend.add_argument("--local", action="store_true", help="set up local OCR")
             parser.add_argument("--device", choices=("auto", "cpu", "cuda", "rocm"),
-                                help="local OCR device (CPU uses English Tesseract; ROCm is experimental on Linux)")
+                                help="local OCR device (CPU uses Tesseract; ROCm is experimental on Linux)")
+            parser.add_argument("--ocr-lang", help="Tesseract language packs, e.g. eng+ara (local CPU only)")
             parser.add_argument("--model", help="vision-capable chat model ID from your provider")
             args = parser.parse_args(argv[1:])
             if args.device and not args.local:
                 parser.error("--device requires --local")
             if bool(args.model and args.model.strip()) != (args.provider != "deepseek"):
                 parser.error("--model is required for OpenAI, Google and Anthropic only")
-            initialize(args.local, args.provider, args.model, args.device or "auto")
+            if args.ocr_lang is not None and not (args.local and args.device == "cpu"):
+                parser.error("--ocr-lang requires --local --device cpu")
+            initialize(args.local, args.provider, args.model, args.device or "auto", args.ocr_lang)
         else:
             parser = argparse.ArgumentParser(prog="pconv", description="Convert a PDF to EPUB. First run pconv init.")
             parser.add_argument("source", type=Path, help="PDF file")

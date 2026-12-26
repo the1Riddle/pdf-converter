@@ -71,20 +71,43 @@ def ruled_grids(image, excluded):
     return grids
 
 
-def grid_layouts(grids, words):
+def _ambiguous_symbol_grid(cells, words):
+    """Recognize dense letter diagrams when bilingual OCR confuses symbols across scripts."""
+    rows, cols = len(cells), len(cells[0])
+    if min(rows, cols) < 3 or len(words) < rows * cols * .8:
+        return False
+    values = [w["text"].strip("\u200e\u200f") for w in words]
+    if any(len(cell) > 1 for row in cells for cell in row) or any(len(v) > 2 for v in values):
+        return False
+    return (any(re.search(r"[ؠ-ي]", v) for v in values)
+            and any(re.search(r"[A-Za-z]", v) for v in values)
+            and sum(float(w["conf"]) < 70 for w in words) >= .25 * len(words))
+
+
+def grid_layouts(grids, words, *, arabic_scan_size=None):
     remaining = list(words)
     layouts = []
     for xs, ys in grids:
         cells = [[[] for _ in xs[1:]] for _ in ys[1:]]
-        outside = []
+        outside, inside = [], []
         for word in remaining:
             x = int(word["left"]) + int(word["width"]) / 2
             y = int(word["top"]) + int(word["height"]) / 2
             if xs[0] <= x < xs[-1] and ys[0] <= y < ys[-1]:
+                inside.append(word)
                 cells[bisect_right(ys, y) - 1][bisect_right(xs, x) - 1].append(word["text"])
             else:
                 outside.append(word)
         if sum(any(row) for row in cells) < 2 or sum(any(col) for col in zip(*cells)) < 2:
+            continue
+        remaining = outside
+        if arabic_scan_size and _ambiguous_symbol_grid(cells, inside):
+            # Rules are located by their centerlines. Include the outer strokes.
+            width, height = arabic_scan_size
+            pad = max(3, round(max(width, height) / 300))
+            box = (max(0, xs[0] - pad), max(0, ys[0] - pad),
+                   min(width, xs[-1] + pad), min(height, ys[-1] + pad))
+            layouts.append(Layout(det=box, text=None, type="image", kind=LayoutKind.IMAGE))
             continue
         table = ET.Element("table")
         for row in cells:
@@ -94,5 +117,4 @@ def grid_layouts(grids, words):
         html = ET.tostring(table, encoding="unicode")
         layouts.append(Layout(det=(xs[0], ys[0], xs[-1], ys[-1]), html=html, text=html,
                               type="table", kind=LayoutKind.TABLE))
-        remaining = outside
     return layouts, remaining

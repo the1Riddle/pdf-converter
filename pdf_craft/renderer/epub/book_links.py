@@ -5,6 +5,9 @@ import re
 from xml.etree import ElementTree as ET
 
 NS = "{http://www.w3.org/1999/xhtml}"
+HEADINGS = {NS + f"h{level}" for level in range(1, 7)}
+DIRECTIONAL_BLOCKS = HEADINGS | {NS + "p"}
+ARABIC_LETTER = re.compile(r"[ؠ-ي]")
 REFERENCE = r"(?:Fig(?:ure|\.)|Chapter)\s+(?:[A-Z]+[-–])?\d+(?:[.-]\d+)*"
 TOKENS = re.compile(r"https?://[^\s<>\"']+|www\.[^\s<>\"']+|\b" + REFERENCE + r"\b", re.I)
 CAPTION = re.compile("^(" + REFERENCE + r")(?=[.:\s]|$)", re.I)
@@ -89,8 +92,10 @@ def restore_book_links(documents):
             if code is not None and block.tag == NS+"p" and not (block.text or "").strip() and not (code.tail or "").strip():
                 block.tag = NS+"pre"
             text = "".join(block.itertext()).strip()
+            if block.tag in DIRECTIONAL_BLOCKS and ARABIC_LETTER.search(text):
+                block.attrib.setdefault("dir", "auto")
             caption = CAPTION.match(text)
-            if caption and (block.tag in {NS+f"h{n}" for n in range(1,7)}
+            if caption and (block.tag in HEADINGS
                             or (previous is not None and previous.find(".//"+NS+"img") is not None)):
                 target = block if block.tag != NS+"p" else previous
                 anchor = target.get("id") or f"pconv-reference-{i}"

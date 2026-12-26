@@ -85,7 +85,7 @@ def test_real_cpu_cli_scan(tmp_path):
     (old_cache / "done").touch()
     PDFCraft(pdf=PDFOptions(ocr=TesseractOCRConfig())).convert_pdf_to_epub(
         source, tmp_path / "another.epub", analysing_path=old_cache.parent)
-    assert (old_cache.parent / "tesseract-eng-v9" / "ocr" / "page_1.xml").is_file()
+    assert (old_cache.parent / "tesseract-eng-v10" / "ocr" / "page_1.xml").is_file()
 
 
 def test_cancel_reaps_tesseract(tmp_path):

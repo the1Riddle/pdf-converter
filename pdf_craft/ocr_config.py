@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
@@ -8,7 +9,12 @@ from .to_path import to_path
 
 @dataclass(frozen=True)
 class TesseractOCRConfig:
-    """Recognize English text using the system Tesseract CPU runtime."""
+    """Recognize text with one or more installed Tesseract language packs."""
+    language: str = "eng"
+
+    def __post_init__(self):
+        if not isinstance(self.language, str) or not re.fullmatch(r"[a-zA-Z0-9_]+(?:\+[a-zA-Z0-9_]+)*", self.language):
+            raise ValueError("Use Tesseract language codes such as eng, ara or eng+ara.")
 
 
 @dataclass(frozen=True)

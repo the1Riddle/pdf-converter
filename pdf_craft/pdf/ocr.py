@@ -703,6 +703,10 @@ class OCR:
         if done_path.exists() and not any(ocr_path.glob("page_*.failed")):
             return
 
+        if isinstance(self._config, TesseractOCRConfig):
+            from .tesseract import check_tesseract
+            check_tesseract(self._config.language)
+
         remain_tokens: int | None = max_tokens
         remain_output_tokens: int | None = max_output_tokens
 
@@ -783,7 +787,7 @@ class OCR:
                             from .tesseract import embedded_page_layouts
                             native_layouts = embedded_page_layouts(
                                 pdf_path, ref.page_index, image.size,
-                                handler.poppler_path or current_poppler_path(), aborted,
+                                handler.poppler_path or current_poppler_path(), aborted, rendered=image,
                             )
                         page = self._extractor.image2page(
                             native_layouts=native_layouts,
