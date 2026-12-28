@@ -21,6 +21,7 @@ from .native_bullets import bullet_layouts
 from .native_references import annotated_ranges, monospace_fonts, native_rich_layouts
 from .native_tables import table_layouts
 from .printed_contents import number_column, contents_layout
+from .printed_index import index_layouts
 from .scanned_layout import scan_chapter, scanned_figures
 from .poppler import PopplerDocument
 from .ruled_tables import grid_layouts, ruled_grids
@@ -275,6 +276,11 @@ def recognize_page(image, context, native_layouts=(), language="eng"):
         scanned_tables, remaining = grid_layouts(
             grids, _word_rows(stream), arabic_scan_size=image.size if "ara" in language.split("+") else None,
         )
+        if not native_layouts and not grids:
+            index = index_layouts(remaining, image.size)
+            if index is not None:
+                return OCRPageResult(layouts=index, source="tesseract",
+                                     structured=build_structured_page(index))
         if not native_layouts and not grids and number_column(remaining, image.width) is not None:
             # Column-based segmentation often reads all the labels first and
             # all the folios last. Re-read a candidate as a block of lines.

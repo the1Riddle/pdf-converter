@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 from zipfile import ZIP_STORED, ZipFile
 
 from .book_links import restore_book_links
+from .printed_index import INDEX_CSS, group_index_entries
 from .printed_contents import DIRECTORY_CSS, link_printed_contents
 from ...bullets import BULLET_PREFIX
 from ...extractor.chapter import SourceAsset, SourceTextFragment, TextFlowItem
@@ -221,6 +222,10 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide], has
                 })
                 _append_class(body, "pdf-craft-cover")
         pages = restore_book_links(documents)
+        has_index = False
+        for root in documents.values():
+            if group_index_entries(root):
+                has_index = True
         has_directory = any(root.find(f".//{{{_XHTML_NS}}}table[@class='pconv-directory']") is not None
                             for root in documents.values())
         nav_name = "OEBPS/nav.xhtml"
@@ -233,9 +238,11 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide], has
 
         if not replacements:
             return
-        if has_directory or applied or lists_changed or any(root.find(f".//{{{_XHTML_NS}}}img") is not None for root in documents.values()):
+        if has_index or has_directory or applied or lists_changed or any(root.find(f".//{{{_XHTML_NS}}}img") is not None for root in documents.values()):
             style_name = "OEBPS/styles/style.css"
             replacements[style_name] = source.read(style_name) + _IMAGE_CSS.encode("utf-8")
+            if has_index:
+                replacements[style_name] += INDEX_CSS
             if has_directory:
                 replacements[style_name] += DIRECTORY_CSS
             if applied:

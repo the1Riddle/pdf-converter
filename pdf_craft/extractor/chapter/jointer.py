@@ -7,7 +7,7 @@ from ...common import ASSET_TAGS, AssetRef
 from ...expression import ExpressionKind, ParsedItem, parse_latex_expressions
 from ...language import is_latin_letter
 from ...markdown.paragraph import HTMLTag, parse_raw_markdown
-from ...markdown.paragraph.tags import HTML_A, HTML_CODE
+from ...markdown.paragraph.tags import HTML_A, HTML_CODE, HTML_SPAN
 from ...pdf import TITLE_TAGS, PageLayout
 from .chapter import SourceAsset, SourceTextFragment, TextSource, InlineExpression, TextFlowItem
 from .content import Content, expand_text_in_content, first, last
@@ -587,6 +587,12 @@ def normalize_source_projection(paragraph: TextFlowItem) -> None:
 
 
 def _parse_block_content(text: str | None, ref: str | None = None) -> Content:
+    if ref in ("native-index-heading", "native-index-entry", "native-index-group") and text:
+        # A narrow reader may wrap between locators, but keep a range on one line.
+        parts = re.split(r"(\d+–\d+)", text)
+        children = [HTMLTag(HTML_SPAN, [("class", "pconv-index-range")], [part])
+                    if i % 2 else part for i, part in enumerate(parts) if part]
+        return [HTMLTag(HTML_SPAN, [("class", ref.replace("native-", "pconv-", 1))], children)]
     if ref == "native-code" and text:
         return [HTMLTag(HTML_CODE, [("class", "pconv-listing")], [text])]
     if ref == "native-links" and text:
