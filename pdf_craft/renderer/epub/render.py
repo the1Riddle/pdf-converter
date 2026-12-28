@@ -1,3 +1,4 @@
+from itertools import groupby
 from pathlib import Path
 from ...runtime import IO_DOMAIN, TEX_DOMAIN, run_cancellable, worker_iter
 from ...common import read_xml
@@ -165,9 +166,7 @@ def _convert_chapter_to_epub(
             )
             if asset_element:
                 if float_markers is not None:
-                    elements.append(TextBlock(kind=TextKind.BODY, level=-1, content=[EpubHTMLTag(
-                        name="span", attributes=[("data-pconv-asset-page", str(layout.asset.page_index))],
-                    )]))
+                    elements.append(_asset_page_marker(layout.asset.page_index))
                 neighbor = chapter.flow_items[index + 1] if index + 1 < len(chapter.flow_items) else following
                 side = paired_side(layout.asset, neighbor)
                 if side and float_markers is not None:
@@ -213,13 +212,20 @@ def _append_text_flow_item(
         text_layout, lambda asset, assets=rendered_assets: assets[id(asset)] is not None,
     ):
         if isinstance(part, tuple):
-            content = list(_transform_content(
-                list(iter_run_content(part)), inline_latex, ref_id_to_number,
-            ))
+            content = []
+            for page, fragments in groupby(part, key=lambda fragment: fragment.page_index):
+                values = list(_transform_content(list(iter_run_content(fragments)), inline_latex, ref_id_to_number))
+                if not values:
+                    continue
+                if float_markers is None:
+                    content.extend(values)
+                elif not content:
+                    content.extend(values)
+                    content.append(EpubHTMLTag(name="span", attributes=[("data-pconv-page", str(page))]))
+                else:
+                    content.append(EpubHTMLTag(name="span", attributes=[("data-pconv-page-start", str(page))]))
+                    content.extend(values)
             if content:
-                if float_markers is not None:
-                    for page in dict.fromkeys(fragment.page_index for fragment in part):
-                        content.append(EpubHTMLTag(name="span", attributes=[("data-pconv-page", str(page))]))
                 if (float_markers is not None and text_layout.role == "body"
                         and isinstance(content[0], str)
                         and BULLET_PREFIX.match(content[0] + ("x" if len(content) > 1 else ""))):
@@ -229,12 +235,20 @@ def _append_text_flow_item(
                     level=text_layout.level, content=content,
                 ))
         else:
+            if float_markers is not None:
+                elements.append(_asset_page_marker(part.page_index))
             side = float_side(text_layout, child_indexes[id(part)])
             if side is not None and float_markers is not None:
                 elements.append(_float_marker(float_markers.new(side)))
             asset_element = rendered_assets[id(part)]
             assert asset_element is not None
             elements.append(asset_element)
+
+
+def _asset_page_marker(page):
+    return TextBlock(kind=TextKind.BODY, level=-1, content=[EpubHTMLTag(
+        name="span", attributes=[("data-pconv-asset-page", str(page))],
+    )])
 
 
 def _float_marker(marker_id):

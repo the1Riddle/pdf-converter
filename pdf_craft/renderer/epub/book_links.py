@@ -88,6 +88,12 @@ def restore_book_links(documents):
                         anchor = owner.get("id") or f"pconv-page-{page}"
                         owner.set("id", anchor)
                         pages[page] = (filename, anchor)
+                for marker in owner.findall(NS + "span[@data-pconv-page-start]"):
+                    page = int(marker.attrib.pop("data-pconv-page-start"))
+                    if page not in pages:
+                        anchor = f"pconv-page-{page}"
+                        marker.set("id", anchor)
+                        pages[page] = (filename, anchor)
             code = block.find(NS + "code[@class='pconv-listing']")
             if code is not None and block.tag == NS+"p" and not (block.text or "").strip() and not (code.tail or "").strip():
                 block.tag = NS+"pre"
@@ -133,3 +139,4 @@ def restore_book_links(documents):
                 if child.tail:
                     _link_text(parent, child, child.tail, labels, filename)
         walk(body)
+    return pages

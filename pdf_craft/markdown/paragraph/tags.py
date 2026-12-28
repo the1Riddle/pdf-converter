@@ -373,7 +373,7 @@ HTML_DD = HTMLTagDefinition(name="dd", attributes=UNIVERSAL_ATTRIBUTES, is_block
 # Table elements
 HTML_TABLE = HTMLTagDefinition(
     name="table",
-    attributes=UNIVERSAL_ATTRIBUTES | {"summary"},
+    attributes=UNIVERSAL_ATTRIBUTES | {"class", "summary"},
     is_block=True,
 )
 HTML_THEAD = HTMLTagDefinition(

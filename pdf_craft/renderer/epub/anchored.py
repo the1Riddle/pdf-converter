@@ -14,6 +14,7 @@ from xml.etree import ElementTree
 from zipfile import ZIP_STORED, ZipFile
 
 from .book_links import restore_book_links
+from .printed_contents import DIRECTORY_CSS, link_printed_contents
 from ...bullets import BULLET_PREFIX
 from ...extractor.chapter import SourceAsset, SourceTextFragment, TextFlowItem
 
@@ -219,15 +220,24 @@ def apply_float_markers(epub_path: Path, marker_sides: dict[str, FloatSide], has
                     "rel": "stylesheet", "type": "text/css", "href": "../styles/style.css",
                 })
                 _append_class(body, "pdf-craft-cover")
-        restore_book_links(documents)
+        pages = restore_book_links(documents)
+        has_directory = any(root.find(f".//{{{_XHTML_NS}}}table[@class='pconv-directory']") is not None
+                            for root in documents.values())
+        nav_name = "OEBPS/nav.xhtml"
+        if has_directory and nav_name in source.namelist():
+            nav = ElementTree.fromstring(source.read(nav_name))
+            if link_printed_contents(documents, pages, nav, nav_name):
+                replacements[nav_name] = ElementTree.tostring(nav, encoding="utf-8", xml_declaration=True)
         for filename, root in documents.items():
             replacements[filename] = ElementTree.tostring(root, encoding="utf-8", xml_declaration=True)
 
         if not replacements:
             return
-        if applied or lists_changed or any(root.find(f".//{{{_XHTML_NS}}}img") is not None for root in documents.values()):
+        if has_directory or applied or lists_changed or any(root.find(f".//{{{_XHTML_NS}}}img") is not None for root in documents.values()):
             style_name = "OEBPS/styles/style.css"
             replacements[style_name] = source.read(style_name) + _IMAGE_CSS.encode("utf-8")
+            if has_directory:
+                replacements[style_name] += DIRECTORY_CSS
             if applied:
                 replacements[style_name] += _FLOAT_CSS.encode("utf-8")
             if lists_changed:

@@ -20,6 +20,7 @@ from .code_listings import CodeLine, listing_layout, listing_ranges
 from .native_bullets import bullet_layouts
 from .native_references import annotated_ranges, monospace_fonts, native_rich_layouts
 from .native_tables import table_layouts
+from .printed_contents import number_column, contents_layout
 from .scanned_layout import scan_chapter, scanned_figures
 from .poppler import PopplerDocument
 from .ruled_tables import grid_layouts, ruled_grids
@@ -268,26 +269,24 @@ def recognize_page(image, context, native_layouts=(), language="eng"):
             text_image.save(source)
     else:
         image.save(source)
-    with subprocess.Popen(["tesseract", str(source), str(directory / "page"), "-l", language, "tsv"],
-                          stderr=subprocess.PIPE, encoding="utf-8", errors="replace") as process:
-        try:
-            while True:
-                check_aborted(context.check_aborted)
-                try:
-                    _, stderr = process.communicate(timeout=0.2)
-                    break
-                except subprocess.TimeoutExpired:
-                    continue
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.communicate()
-        if process.returncode:
-            raise RuntimeError(f"Tesseract failed: {stderr.strip()}")
+    output = directory / "page"
+    _run_tesseract(source, output, language, context)
     with (directory / "page.tsv").open(encoding="utf-8", newline="") as stream:
         scanned_tables, remaining = grid_layouts(
             grids, _word_rows(stream), arabic_scan_size=image.size if "ara" in language.split("+") else None,
         )
+        if not native_layouts and not grids and number_column(remaining, image.width) is not None:
+            # Column-based segmentation often reads all the labels first and
+            # all the folios last. Re-read a candidate as a block of lines.
+            _run_tesseract(source, output, language, context, "--psm", "6")
+            with output.with_suffix(".tsv").open(encoding="utf-8", newline="") as line_stream:
+                contents = contents_layout(
+                    list(_word_rows(line_stream)), image.size,
+                    lambda word: _read_folio(image, word, directory, language, context),
+                )
+            if contents is not None:
+                return OCRPageResult(layouts=[contents], source="tesseract",
+                                     structured=build_structured_page([contents]))
         if not any(item.type == "native-chapter" for item in native_layouts):
             chapter, remaining = scan_chapter(remaining, image.size)
             if chapter:
@@ -309,3 +308,37 @@ def recognize_page(image, context, native_layouts=(), language="eng"):
                 break
         layouts.insert(position, layout)
     return OCRPageResult(layouts=layouts, source="tesseract", structured=build_structured_page(layouts))
+
+
+def _run_tesseract(source, output, language, context, *options):
+    with subprocess.Popen(["tesseract", str(source), str(output), "-l", language, *options, "tsv"],
+                          stderr=subprocess.PIPE, encoding="utf-8", errors="replace") as process:
+        try:
+            while True:
+                check_aborted(context.check_aborted)
+                try:
+                    _, stderr = process.communicate(timeout=0.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.communicate()
+        if process.returncode:
+            raise RuntimeError(f"Tesseract failed: {stderr.strip()}")
+
+
+def _read_folio(image, word, directory, language, context):
+    """Recheck an isolated, unreadable token in the printed page-number column."""
+    x, y, width, height = (int(word[k]) for k in ("left", "top", "width", "height"))
+    pad = max(4, height // 2)
+    box = (max(0, x - pad), max(0, y - pad),
+           min(image.width, x + width + pad), min(image.height, y + height + pad))
+    source, output = directory / "folio.png", directory / "folio"
+    with image.crop(box) as crop:
+        crop.save(source)
+    _run_tesseract(source, output, language, context, "--psm", "7", "-c",
+                   "tessedit_char_whitelist=0123456789٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹")
+    with output.with_suffix(".tsv").open(encoding="utf-8", newline="") as stream:
+        return "".join(w["text"] for w in _word_rows(stream))
